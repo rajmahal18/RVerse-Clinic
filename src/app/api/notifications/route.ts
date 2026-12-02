@@ -3,6 +3,7 @@ import { getCurrentUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { formatDateTime } from "@/lib/date-time";
 import { createHash } from "node:crypto";
+import { getDueFollowUpNotices } from "@/lib/follow-up-monitoring";
 
 export async function GET() {
   const user = await getCurrentUser();
@@ -23,9 +24,10 @@ export async function GET() {
     completed,
     doctorDone,
     intakeReady,
+    dueFollowUps,
   ] = await Promise.all([
     prisma.inventoryItem.findMany({ where: { clinicId: user.clinicId, category: { notIn: ["EQUIPMENT", "AMBULANCE_SUPPLY"] }, stock: { lte: prisma.inventoryItem.fields.reorderLevel }, boxStock: 0 }, orderBy: [{ name: "asc" }, { id: "asc" }], select: { id: true, name: true, stock: true, unit: true, reorderLevel: true } }),
-    clinical ? prisma.followUp.findMany({ where: { visit: { patient: { clinicId: user.clinicId } }, status: "SCHEDULED", createdAt: { gte: since } }, include: { visit: { include: { patient: true } } }, orderBy: { createdAt: "desc" }, take: 50 }) : [],
+    clinical ? prisma.followUp.findMany({ where: { visit: { deletedAt: null, status: { not: "CANCELLED" }, patient: { clinicId: user.clinicId, deletedAt: null } }, status: "SCHEDULED", createdAt: { gte: since } }, include: { visit: { include: { patient: true } } }, orderBy: { createdAt: "desc" }, take: 50 }) : [],
     clinical ? prisma.referral.findMany({ where: { visit: { patient: { clinicId: user.clinicId } }, createdAt: { gte: since } }, include: { visit: { include: { patient: true } } }, orderBy: { createdAt: "desc" }, take: 50 }) : [],
     clinical ? prisma.medicineRequest.findMany({ where: { visit: { patient: { clinicId: user.clinicId } }, releasedAt: { gte: since }, status: { in: ["RELEASED", "RECEIVED"] } }, include: { visit: { include: { patient: true } } }, orderBy: { releasedAt: "desc" }, take: 50 }) : [],
     user.role === "RECORDS" || user.role === "ADMIN" ? prisma.activityLog.findMany({ where: { clinicId: user.clinicId, module: "Daily Summary", action: "Submit daily summary", status: "SUCCESS", createdAt: { gte: since } }, orderBy: { createdAt: "desc" }, take: 30 }) : [],
@@ -78,7 +80,9 @@ export async function GET() {
         })
       : [],
     ["ADMIN", "DOCTOR"].includes(user.role) ? prisma.visit.findMany({ where: { patient: { clinicId: user.clinicId }, deletedAt: null, status: { in: ["IN_PROGRESS", "FOR_FOLLOW_UP"] }, readyForDoctorAt: { gte: since } }, include: { patient: true }, orderBy: { readyForDoctorAt: "desc" }, take: 50 }) : [],
+    getDueFollowUpNotices(user),
   ]);
+  notifications.push(...dueFollowUps);
   if (items.length) {
     const stockKey = createHash("sha256").update(items.map(item => `${item.id}:${item.stock}:${item.reorderLevel}`).join("|")).digest("hex");
     notifications.push({ id: `low-stock:${stockKey}`, title: `${items.length} low-stock items`, detail: items.map(item => `${item.name}: ${item.stock} ${item.unit} (threshold ${item.reorderLevel})`).join("\n"), ...(user.role === "ADMIN" || user.role === "PHARMACIST" || user.role === "SUPPLY_OFFICER" ? { href: "/inventory" } : {}), at: new Date().toISOString() });

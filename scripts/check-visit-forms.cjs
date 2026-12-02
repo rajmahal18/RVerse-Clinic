@@ -6,13 +6,14 @@ const React = require("react");
 const { renderToStaticMarkup } = require("react-dom/server");
 
 let user = { clinicId: "clinic-a" };
+let staffDisplayNames = [];
 function visit(id, time, diagnosis) {
   return { id, timeIn: new Date(time), timeOut: new Date(time), status: "COMPLETED", diagnosis, treatmentPlan: `${diagnosis} treatment`, chiefComplaint: `${diagnosis} complaint`, requests: [], medicines: [], vaccinations: [], referrals: [], followUps: [], satisfactionSurvey: null };
 }
 const patient = { id: "patient-a", clinicId: "clinic-a", firstName: "Sample", lastName: "Patient", birthDate: new Date("1990-10-01T00:00:00Z"), gender: "FEMALE", createdAt: new Date(), clinic: { name: "Test Clinic" }, visits: [visit("latest", "2026-10-07T07:00:00Z", "LATEST diagnosis"), visit("past", "2026-10-07T01:00:00Z", "PAST diagnosis")] };
 const mocks = {
   "@/lib/auth": { getCurrentUser: async () => user },
-  "@/lib/prisma": { prisma: { patient: { findFirst: async ({ where }) => user && where.id === patient.id && where.clinicId === patient.clinicId ? patient : null }, user: { findMany: async () => [] } } },
+  "@/lib/prisma": { prisma: { patient: { findFirst: async ({ where }) => user && where.id === patient.id && where.clinicId === patient.clinicId ? patient : null }, user: { findMany: async () => staffDisplayNames } } },
   "@/lib/patient-view": { getAvailedServiceLabels: () => [] },
   "@/lib/patient-form-number": { getPatientFormCode: async () => "FORM-A" },
   "next/link": ({ children, ...props }) => React.createElement("a", props, children),
@@ -57,6 +58,26 @@ async function main() {
   assert.equal(forms.clinicFormFilename("medicine-log", past), forms.clinicFormFilename("medicine-log", latest), "Patient-wide medicine log remains patient scoped");
 
   const Template = load("src/components/clinic-forms/form-templates.tsx").ClinicFormTemplate;
+  staffDisplayNames = [{ name: "Nurse Past", displayName: "NURSE PAST, RN" }, { name: "Nurse Latest", displayName: "NURSE LATEST, RN" }];
+  patient.visits.find(v => v.id === "past").nurseOnDuty = "Nurse Past";
+  patient.visits.find(v => v.id === "latest").nurseOnDuty = "Nurse Latest";
+  const allowance = (data) => renderToStaticMarkup(React.createElement(Template, { form: "medical-allowance", data }));
+  const assignedPast = await forms.getClinicFormData("patient-a", "past", true);
+  const assignedLatest = await forms.getClinicFormData("patient-a", "latest", true);
+  assert.ok(allowance(assignedPast).includes("NURSE PAST, RN"));
+  assert.ok(!allowance(assignedPast).includes("NURSE LATEST, RN"));
+  assert.ok(allowance(assignedLatest).includes("NURSE LATEST, RN"));
+  assert.ok(!allowance(assignedPast).includes(forms.clinicFormDefaults.nurseName));
+  assert.ok(allowance(assignedPast).includes(forms.clinicFormDefaults.physicianName));
+  patient.visits.find(v => v.id === "past").nurseOnDuty = "Historical Nurse";
+  assert.ok(allowance(await forms.getClinicFormData("patient-a", "past")).includes("Historical Nurse"));
+  patient.visits.find(v => v.id === "past").nurseOnDuty = null;
+  const unassignedAllowance = allowance(await forms.getClinicFormData("patient-a", "past"));
+  assert.ok(!unassignedAllowance.includes(forms.clinicFormDefaults.nurseName));
+  assert.ok(!unassignedAllowance.includes("NURSE LATEST, RN"));
+  assert.ok(!allowance({ ...assignedPast, selectedVisit: null }).includes(forms.clinicFormDefaults.nurseName));
+  const referral = renderToStaticMarkup(React.createElement(Template, { form: "referral-form", data: assignedPast }));
+  assert.ok(referral.includes(forms.clinicFormDefaults.nurseName), "Other form signatories retain existing behavior");
   const certificate = renderToStaticMarkup(React.createElement(Template, { form: "medical-certificate", data: past }));
   assert.ok(certificate.includes("PAST diagnosis"));
   assert.ok(certificate.includes("PAST diagnosis treatment"));

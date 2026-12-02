@@ -7,6 +7,7 @@ import { PatientForm } from "@/components/patients/patient-form";
 import { ActionAlert } from "@/components/ui/action-alert";
 import { getCurrentUser } from "@/lib/auth";
 import { getPatientProfile } from "@/lib/patient-view";
+import { getAgencyOffices } from "@/lib/agency-offices";
 
 export default async function EditPatientPage({
   params,
@@ -27,12 +28,14 @@ export default async function EditPatientPage({
   if (!patient) {
     notFound();
   }
+  const offices = await getAgencyOffices(currentUser.clinicId);
 
   return (
     <AppShell>
       <PageHeader title="Edit Patient" />
       <ActionAlert error={resolvedSearchParams?.error} message={resolvedSearchParams?.message} />
       <PatientForm
+        agencyOptions={offices.names}
         action={updatePatientAction}
         submitLabel="Save Patient"
         values={{

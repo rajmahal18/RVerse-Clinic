@@ -12,7 +12,7 @@ function load(file, mocks = {}) {
   new Function("require", "module", "exports", code)(
     (name) => {
       if (Object.hasOwn(mocks, name)) return mocks[name];
-      if (["@/lib/service-state", "@/lib/clinic-services", "@/lib/visit-cancellation"].includes(name)) return load("src/" + name.slice(2) + ".ts", mocks);
+      if (["@/lib/service-state", "@/lib/clinic-services", "@/lib/visit-cancellation", "@/lib/follow-up-monitoring"].includes(name)) return load("src/" + name.slice(2) + ".ts", mocks);
       if (name.startsWith("@/") || name.startsWith("next/")) return {};
       return require(name);
     },
@@ -292,7 +292,7 @@ async function main() {
   await run(actions.scheduleFollowUpAction, { scheduledFor: "2026-12-01T09:30" }, "permission");
   assert.equal(state.followUps.length, 0);
   reset(); state.visit.status = "IN_PROGRESS";
-  await run(actions.scheduleFollowUpAction, { scheduledFor: "bad-date" }, "Invalid date");
+  await run(actions.scheduleFollowUpAction, { scheduledFor: "bad-date" }, "valid follow-up date");
   assert.equal(state.followUps.length, 0);
   console.log("PASS: follow-up scheduling, Manila date/time, clinical role permissions, closed/queued/pending-medicine/tenant guards, and atomic audit rollback.");
   reset();

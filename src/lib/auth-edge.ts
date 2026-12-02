@@ -17,10 +17,15 @@ function bytesToBase64Url(bytes: ArrayBuffer) {
     binary += String.fromCharCode(value);
   });
 
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+  return btoa(binary)
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/g, "");
 }
 
 type MiddlewareSession = {
+  mustChangePassword?: boolean;
+  passwordChangeDueAt?: number;
   exp: number;
   role?: string;
   userId?: string;
@@ -28,14 +33,16 @@ type MiddlewareSession = {
   sessionVersion?: number;
 };
 
-export async function verifyMiddlewareSession(token: string | undefined): Promise<MiddlewareSession | null> {
+export async function verifyMiddlewareSession(
+  token: string | undefined,
+): Promise<MiddlewareSession | null> {
   if (!token) {
     return null;
   }
 
-  const [encodedPayload, signature] = token.split(".");
+  const [encodedPayload, signature, extra] = token.split(".");
 
-  if (!encodedPayload || !signature) {
+  if (!encodedPayload || !signature || extra !== undefined) {
     return null;
   }
 
@@ -44,16 +51,26 @@ export async function verifyMiddlewareSession(token: string | undefined): Promis
     new TextEncoder().encode(getAuthSecret()),
     { name: "HMAC", hash: "SHA-256" },
     false,
-    ["sign"]
+    ["sign"],
   );
-  const expectedSignature = bytesToBase64Url(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(encodedPayload)));
+  const expectedSignature = bytesToBase64Url(
+    await crypto.subtle.sign(
+      "HMAC",
+      key,
+      new TextEncoder().encode(encodedPayload),
+    ),
+  );
 
   if (expectedSignature !== signature) {
     return null;
   }
 
   try {
-    const payload = JSON.parse(new TextDecoder().decode(base64UrlToBytes(encodedPayload))) as {
+    const payload = JSON.parse(
+      new TextDecoder().decode(base64UrlToBytes(encodedPayload)),
+    ) as {
+      mustChangePassword?: boolean;
+      passwordChangeDueAt?: number;
       exp?: number;
       role?: string;
       userId?: string;
@@ -61,11 +78,28 @@ export async function verifyMiddlewareSession(token: string | undefined): Promis
       sessionVersion?: number;
     };
 
-    if (typeof payload.exp !== "number" || typeof payload.sessionVersion !== "number" || payload.exp <= Date.now()) {
+    if (
+      typeof payload.userId !== "string" ||
+      !payload.userId ||
+      typeof payload.email !== "string" ||
+      !payload.email ||
+      typeof payload.exp !== "number" ||
+      !Number.isFinite(payload.exp) ||
+      typeof payload.sessionVersion !== "number" ||
+      !Number.isSafeInteger(payload.sessionVersion) ||
+      payload.sessionVersion < 0 ||
+      payload.exp <= Date.now()
+    ) {
       return null;
     }
 
     return {
+      mustChangePassword: payload.mustChangePassword === true,
+      passwordChangeDueAt:
+        typeof payload.passwordChangeDueAt === "number" &&
+        Number.isFinite(payload.passwordChangeDueAt)
+          ? payload.passwordChangeDueAt
+          : undefined,
       exp: payload.exp,
       role: payload.role,
       userId: payload.userId,

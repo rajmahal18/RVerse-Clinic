@@ -19,7 +19,9 @@ function isPublicPath(pathname: string) {
 
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
-  const session = await verifyMiddlewareSession(request.cookies.get(AUTH_COOKIE_NAME)?.value);
+  const session = await verifyMiddlewareSession(
+    request.cookies.get(AUTH_COOKIE_NAME)?.value,
+  );
   const role = isAppRole(session?.role) ? session.role : null;
 
   if (!isPublicPath(pathname) && !role) {
@@ -28,7 +30,23 @@ export async function middleware(request: NextRequest) {
     return NextResponse.redirect(loginUrl);
   }
 
-  if (!isPublicPath(pathname) && role && !canAccessPath(role, pathname)) {
+  if (
+    role &&
+    (session?.mustChangePassword ||
+      (session?.passwordChangeDueAt !== undefined &&
+        session.passwordChangeDueAt <= Date.now())) &&
+    pathname !== "/change-password" &&
+    !isPublicPath(pathname)
+  ) {
+    return NextResponse.redirect(new URL("/change-password", request.url));
+  }
+
+  if (
+    !isPublicPath(pathname) &&
+    pathname !== "/change-password" &&
+    role &&
+    !canAccessPath(role, pathname)
+  ) {
     const homeUrl = new URL(getRoleHome(role), request.url);
     homeUrl.searchParams.set("error", "You do not have access to that page.");
     return NextResponse.redirect(homeUrl);
@@ -56,7 +74,10 @@ export async function middleware(request: NextRequest) {
   response.headers.set("X-Content-Type-Options", "nosniff");
   response.headers.set("Referrer-Policy", "same-origin");
   response.headers.set("X-Frame-Options", "DENY");
-  response.headers.set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()");
+  response.headers.set(
+    "Permissions-Policy",
+    "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+  );
   response.headers.set(
     "Content-Security-Policy",
     [
@@ -69,7 +90,7 @@ export async function middleware(request: NextRequest) {
       "frame-ancestors 'none'",
       "base-uri 'self'",
       "form-action 'self'",
-    ].join("; ")
+    ].join("; "),
   );
 
   return response;

@@ -9,7 +9,7 @@ function loadTs(file, mocks = {}, env = {}) {
   }).outputText;
   const module = { exports: {} };
   new Function("require", "module", "exports", "process", code)(
-    (name) => Object.hasOwn(mocks, name) ? mocks[name] : require(name), module, module.exports, { env },
+    (name) => Object.hasOwn(mocks, name) ? mocks[name] : name === "@/lib/password-policy" ? loadTs("src/lib/password-policy.ts") : require(name), module, module.exports, { env },
   );
   return module.exports;
 }

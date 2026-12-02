@@ -146,7 +146,7 @@ export function AppShellClient({
                 <LogOut className="h-5 w-5" />
               </Button>
             </form>
-            <div className="grid h-8 w-8 place-items-center rounded-full bg-slate-900 text-xs font-bold text-white md:h-10 md:w-10 md:text-sm">{userInitials}</div>
+            <Link href="/change-password" aria-label="Change password" title="Change password" className="grid h-8 w-8 place-items-center rounded-full bg-slate-900 text-xs font-bold text-white hover:bg-slate-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 md:h-10 md:w-10 md:text-sm">{userInitials}</Link>
           </div>
         </header>
         {hasMedicineExpiryAlert ? (

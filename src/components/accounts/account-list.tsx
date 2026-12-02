@@ -1,9 +1,10 @@
 "use client";
 import { FormFeedback } from "@/components/ui/form-feedback";
+import { PasswordReset } from "@/components/accounts/password-reset";
 
 import { RecordAction } from "@/components/admin/record-action";
 
-import { useMemo } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useRetainedViewState } from "@/components/navigation/view-retention";
 import { CheckCircle2, CircleOff, X } from "lucide-react";
 import {
@@ -76,7 +77,11 @@ function ToggleAccountForm({
 }
 
 export function AccountList({ users }: { users: AccountUser[] }) {
+  const resetPending = useRef(false);
+  const [resetBusy, setResetBusy] = useState(false);
+  const onResetBusy = (busy: boolean) => { resetPending.current = busy; setResetBusy(busy); };
   const [selectedUserId, setSelectedUserId] = useRetainedViewState<string | null>("account-selection", null);
+  const closeDetails = () => { if (!resetPending.current) setSelectedUserId(null); };
   const selectedUser = useMemo(
     () => users.find((user) => user.id === selectedUserId) ?? null,
     [users, selectedUserId]
@@ -175,15 +180,15 @@ export function AccountList({ users }: { users: AccountUser[] }) {
       </div>
 
       {selectedUser ? (
-        <div className="fixed inset-0 z-50 grid place-items-end bg-slate-950/40 p-0 md:place-items-center md:p-4" onClick={() => setSelectedUserId(null)}>
+        <div className="fixed inset-0 z-50 grid place-items-end bg-slate-950/40 p-0 md:place-items-center md:p-4" onClick={closeDetails}>
           <div
             role="dialog"
             aria-modal="true"
             aria-labelledby="account-details-title"
-            className="max-h-[88vh] w-full overflow-hidden rounded-t-2xl border bg-white shadow-2xl md:max-w-xl md:rounded-2xl"
+            className="flex max-h-[88dvh] w-full flex-col overflow-hidden rounded-t-2xl border bg-white shadow-2xl md:max-w-xl md:rounded-2xl"
             onClick={(event) => event.stopPropagation()}
           >
-            <div className="flex items-start justify-between gap-3 border-b px-4 py-4">
+            <div className="flex shrink-0 items-start justify-between gap-3 border-b px-4 py-4">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   <h2 id="account-details-title" className="truncate text-lg font-black text-slate-900">
@@ -198,11 +203,11 @@ export function AccountList({ users }: { users: AccountUser[] }) {
                   {roleLabel(selectedUser.role)}
                 </p>
               </div>
-              <Button type="button" variant="ghost" size="icon" onClick={() => setSelectedUserId(null)} aria-label="Close account details">
+              <Button type="button" variant="ghost" size="icon" disabled={resetBusy} onClick={closeDetails} aria-label="Close account details">
                 <X className="h-5 w-5" />
               </Button>
             </div>
-            <div className="max-h-[60dvh] space-y-4 overflow-y-auto p-4">
+            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
               <form
                 action={updateUserRoleAction}
                 className="flex flex-wrap items-end gap-3"
@@ -235,7 +240,7 @@ export function AccountList({ users }: { users: AccountUser[] }) {
                     ))}
                   </select>
                 </label>
-                <Button type="submit" variant="outline">
+                <Button type="submit" variant="outline" disabled={resetBusy}>
                   Save role
                 </Button>
               </form>
@@ -258,14 +263,15 @@ export function AccountList({ users }: { users: AccountUser[] }) {
                       placeholder="e.g. DR. JUAN D. SANTOS, MD"
                     />
                   </label>
-                  <Button type="submit">Save</Button>
+                  <Button type="submit" disabled={resetBusy}>Save</Button>
                 </div>
               </form>
+              {selectedUser.isActive ? <div className="mb-4"><PasswordReset key={selectedUser.id} userId={selectedUser.id} onBusyChange={onResetBusy} /></div> : null}
             </div>
-            <div className="border-t bg-white p-4">
+            <fieldset disabled={resetBusy} className="shrink-0 border-t bg-white p-4">
               <ToggleAccountForm user={selectedUser} compact />
               <div className="mt-3"><RecordAction kind="User" recordId={selectedUser.id} label={selectedUser.name} summary="Sign-in access and existing sessions will end. The account name, previous entries, and audit logs remain linked to the original account. Your own account and the last active admin cannot be deleted." returnTo="/accounts" /></div>
-            </div>
+            </fieldset>
           </div>
         </div>
       ) : null}

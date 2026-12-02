@@ -13,6 +13,7 @@ function load(file, mocks = {}) {
     (name) =>
       Object.hasOwn(mocks, name)
         ? mocks[name]
+        : name === "@/lib/service-state" ? load("src/lib/service-state.ts", mocks)
         : name.startsWith("@/") || name.startsWith("next/")
           ? {}
           : require(name),
@@ -587,7 +588,7 @@ async function main() {
     "Medical Consultation, Provision of Medicine",
   );
   reset();
-  const views = load("src/lib/patient-view.ts", { "@/lib/prisma": { prisma }, "@/lib/date-time": load("src/lib/date-time.ts") });
+  const views = load("src/lib/patient-view.ts", { "@/lib/prisma": { prisma }, "@/lib/auth": { getCurrentUser: async () => actor }, "@/lib/date-time": load("src/lib/date-time.ts") });
   state.FollowUp.push({ id: "voided-follow-up", visitId: "visit-a", status: "SCHEDULED", deletedAt: new Date() });
   assert.equal((await views.getFollowUpPatientTableRows()).totalCount, 0, "A voided scheduled follow-up must not keep a patient in the follow-up list");
   state.VaccinationRecord.push({ id: "voided-vaccine", visitId: "visit-a", vaccine: "Flu", deletedAt: new Date() });

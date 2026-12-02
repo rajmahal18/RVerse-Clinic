@@ -52,6 +52,9 @@ const mocks = {
   "next/link": ({ children, ...props }) =>
     React.createElement("a", props, children),
   "next/navigation": {
+    useRouter: () => ({ push() {}, replace() {}, refresh() {} }),
+    usePathname: () => "/patients/patient-a",
+    useSearchParams: () => new URLSearchParams(),
     notFound: () => {
       throw new Error("NOT_FOUND");
     },
@@ -63,6 +66,8 @@ const mocks = {
     prisma: {
       chiefComplaintCatalog: { findMany: async () => [] },
       clinicServiceSetting: { findMany: async () => [] },
+      agencyOfficeSetting: { findMany: async () => [] },
+      user: { findMany: async () => [] },
       diseaseCatalog: {
         findMany: async () => [
           { id: "disease-a", name: "Client-provided disease", isActive: true },

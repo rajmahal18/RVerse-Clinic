@@ -155,7 +155,7 @@ async function main() {
         )(args),
     },
   };
-  const api = load("src/app/api/notifications/route.ts", { "@/lib/prisma": { prisma: apiPrisma }, "@/lib/auth": { getCurrentUser: async () => user }, "@/lib/date-time": date, "next/server": { NextResponse: { json: (body, options) => ({ body, options }) } } });
+  const api = load("src/app/api/notifications/route.ts", { "@/lib/follow-up-monitoring": { getDueFollowUpNotices: async () => [] }, "@/lib/prisma": { prisma: apiPrisma }, "@/lib/auth": { getCurrentUser: async () => user }, "@/lib/date-time": date, "next/server": { NextResponse: { json: (body, options) => ({ body, options }) } } });
   for (const role of [
     "DOCTOR",
     "NURSE",

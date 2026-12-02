@@ -7,54 +7,58 @@ import {
   type ReportThresholds,
 } from "@/lib/monthly-reports";
 
-const select = {
-  id: true,
-  patientId: true,
-  status: true,
-  deletedAt: true,
-  timeIn: true,
-  timeOut: true,
-  bloodPressure: true,
-  rbs: true,
-  chiefComplaint: true,
-  patient: {
-    select: {
-      firstName: true,
-      lastName: true,
-      patientNumber: true,
-      gender: true,
-      agency: true,
+// The archive middleware adds relation predicates in place. Each query needs a
+// fresh selection tree so those predicates cannot accumulate between requests.
+function reportSelect() {
+  return {
+    id: true,
+    patientId: true,
+    status: true,
+    deletedAt: true,
+    timeIn: true,
+    timeOut: true,
+    bloodPressure: true,
+    rbs: true,
+    chiefComplaint: true,
+    patient: {
+      select: {
+        firstName: true,
+        lastName: true,
+        patientNumber: true,
+        gender: true,
+        agency: true,
+      },
     },
-  },
-  requests: { select: { type: true, remarks: true } },
-  medicines: { select: { status: true } },
-  vaccinations: { select: { id: true } },
-  referrals: { select: { id: true } },
-  followUps: { select: { status: true } },
-  satisfactionSurvey: {
-    select: {
-      id: true,
-      surveyDate: true,
-      createdAt: true,
-      customerType: true,
-      agencyName: true,
-      respondentSex: true,
-      respondentAge: true,
-      cc1: true,
-      cc2: true,
-      cc3: true,
-      sqd0: true,
-      sqd1: true,
-      sqd2: true,
-      sqd3: true,
-      sqd4: true,
-      sqd5: true,
-      sqd6: true,
-      sqd7: true,
-      sqd8: true,
+    requests: { select: { type: true, remarks: true } },
+    medicines: { select: { status: true } },
+    vaccinations: { select: { id: true } },
+    referrals: { select: { id: true } },
+    followUps: { select: { status: true } },
+    satisfactionSurvey: {
+      select: {
+        id: true,
+        surveyDate: true,
+        createdAt: true,
+        customerType: true,
+        agencyName: true,
+        respondentSex: true,
+        respondentAge: true,
+        cc1: true,
+        cc2: true,
+        cc3: true,
+        sqd0: true,
+        sqd1: true,
+        sqd2: true,
+        sqd3: true,
+        sqd4: true,
+        sqd5: true,
+        sqd6: true,
+        sqd7: true,
+        sqd8: true,
+      },
     },
-  },
-} satisfies Prisma.VisitSelect;
+  } satisfies Prisma.VisitSelect;
+}
 
 export async function getAccomplishmentReports(
   clinicId: string,
@@ -70,10 +74,20 @@ export async function getAccomplishmentReports(
         ? {}
         : { timeIn: { gte: range.start, lt: range.end } }),
     },
-    select: { ...select, satisfactionSurvey: false, followUps: false },
+    select: { ...reportSelect(), satisfactionSurvey: false, followUps: false },
     orderBy: { timeIn: "asc" },
   });
-  return buildMonthlyReports(visits.map((visit) => ({ ...visit, satisfactionSurvey: null, followUps: [] })), [], range.key, thresholds, range);
+  return buildMonthlyReports(
+    visits.map((visit) => ({
+      ...visit,
+      satisfactionSurvey: null,
+      followUps: [],
+    })),
+    [],
+    range.key,
+    thresholds,
+    range,
+  );
 }
 
 export async function getMonthlyReports(
@@ -92,7 +106,7 @@ export async function getMonthlyReports(
     [
       prisma.visit.findMany({
         where: { ...base, timeIn: { gte: start, lt: end } },
-        select,
+        select: reportSelect(),
         orderBy: { timeIn: "asc" },
       }),
       prisma.visit.findMany({
@@ -107,7 +121,7 @@ export async function getMonthlyReports(
             },
           },
         },
-        select,
+        select: reportSelect(),
         orderBy: { timeIn: "asc" },
       }),
     ],

@@ -243,8 +243,57 @@ async function main() {
       "requested",
       "Medical Consultation",
     ).cells.slice(1),
-    [4, 3, 1, 0, 5],
+    [2, 2, 1, 0, 3],
   );
+  // Client example: 15 people, with one male patient returning for RBS.
+  const rbsVisits = Array.from({ length: 15 }, (_, index) => visit(`rbs-${index}`, `person-${index}`, {
+    patient: { firstName: "Patient", lastName: String(index), patientNumber: `RBS-${index}`, gender: index < 5 ? "FEMALE" : "MALE", agency: null },
+    requests: [{ type: "RBS_CHECKING" }, { type: "RBS_CHECKING" }],
+  }));
+  rbsVisits.push({ ...rbsVisits[14], id: "rbs-return", timeIn: date("2026-10-08T01:00:00Z") });
+  const rbsReport = lib.buildMonthlyReports(rbsVisits, [], "2026-10");
+  const rbsGender = row(rbsReport, "accomplishment", "requested", "RBS Checking");
+  assert.deepEqual(rbsGender.cells, ["RBS Checking", 15, 5, 11, 0, 16]);
+  assert.deepEqual(row(rbsReport, "accomplishment", "catered", "RBS Checking").cells,
+    ["RBS Checking", 15, 16]);
+  assert.equal(rbsGender.details.length, 16);
+  const repeatDetails = rbsGender.details.filter((detail) => detail.href.includes("/patients/person-14?"));
+  assert.equal(repeatDetails.length, 2);
+  assert.notEqual(repeatDetails[0].href, repeatDetails[1].href);
+  assert.deepEqual(repeatDetails.map((detail) => detail.value), ["Male", "Male"]);
+  assert.ok(rbsGender.details.every((detail) => ["Female", "Male", "Other / unspecified"].includes(detail.value)));
+  const unknownVisit = visit("rbs-unknown", "unknown", {
+    patient: { firstName: "Unknown", lastName: "Gender", patientNumber: "RBS-U", gender: "OTHER", agency: null },
+    requests: [{ type: "RBS_CHECKING" }],
+  });
+  const withExcluded = lib.buildMonthlyReports([
+    ...rbsVisits, unknownVisit,
+    { ...unknownVisit, id: "rbs-cancelled", status: "CANCELLED" },
+    { ...unknownVisit, id: "rbs-deleted", deletedAt: new Date() },
+    { ...unknownVisit, id: "rbs-outside", timeIn: date("2026-11-01T00:00:00Z") },
+    { ...unknownVisit, id: "rbs-queued", status: "QUEUED" },
+    { ...unknownVisit, id: "rbs-ongoing", status: "IN_PROGRESS" },
+    { ...rbsVisits[14], id: "rbs-repeat-queued", status: "QUEUED" },
+    { ...unknownVisit, id: "rbs-followup", status: "FOR_FOLLOW_UP" },
+  ], [], "2026-10");
+  assert.deepEqual(row(withExcluded, "accomplishment", "requested", "RBS Checking").cells,
+    ["RBS Checking", 16, 5, 11, 1, 17]);
+  const genderCsv = lib.reportCsv("Accomplishment", rbsReport.label, rbsReport.accomplishment);
+  assert.ok(genderCsv.includes("Male (visits)"));
+  assert.equal(section(rbsReport, "accomplishment", "requested").columns.at(-1), "Completed visits");
+  assert.ok(genderCsv.includes('"Completed visits"'));
+  assert.equal(row(withExcluded, "accomplishment", "requested", "RBS Checking").details.length, 17);
+  assert.equal(row(withExcluded, "accomplishment", "requested", "RBS Checking").details.at(-1).value, "Other / unspecified");
+  for (const tab of ["accomplishment", "satisfaction"]) {
+    for (const id of tab === "accomplishment" ? ["requested"] : ["survey-gender", "agencies"]) {
+      assert.ok(section(reportData, tab, id).rows.every((item) =>
+        item.details.every((detail) => ["Female", "Male", "Other / unspecified"].includes(detail.value))));
+    }
+  }
+  const genderOnlyCsv = lib.reportCsv("Gender distribution", rbsReport.label,
+    [section(rbsReport, "accomplishment", "requested")]);
+  assert.ok(!genderOnlyCsv.includes("RBS-"));
+  assert.ok(genderCsv.includes('"RBS Checking","15","5","11","0","16"'));
   assert.deepEqual(
     row(reportData, "accomplishment", "catered", "Medical Consultation").cells,
     ["Medical Consultation", 2, 3],
@@ -259,6 +308,26 @@ async function main() {
     ),
   );
   const vitals = section(reportData, "accomplishment", "vitals").rows;
+  const { formatDisplayDate, formatTime } = load("src/lib/date-time.ts");
+  const turnaround = section(reportData, "accomplishment", "turnaround");
+  assert.deepEqual(turnaround.columns, ["Patient", "Date", "Time in (PHT)", "Time out (PHT)", "Turnaround"]);
+  assert.deepEqual(turnaround.rows.find((item) => item.id === "a1").cells.slice(1),
+    [formatDisplayDate(visits[0].timeIn), formatTime(visits[0].timeIn), formatTime(visits[0].timeOut), "30.0 min"]);
+  assert.equal(turnaround.rows.find((item) => item.id === "b1").cells[3], "Missing");
+  // Time-in is October 31 in Manila, while time-out is November 1.
+  const overnightVisit = visit("overnight", "night-patient", {
+    timeIn: date("2026-10-31T15:30:00Z"), timeOut: date("2026-10-31T17:00:00Z"),
+  });
+  const overnightReport = lib.buildMonthlyReports([overnightVisit], [], "2026-10");
+  const overnight = section(overnightReport, "accomplishment", "turnaround");
+  assert.deepEqual(overnight.rows[0].cells.slice(1),
+    [formatDisplayDate(overnightVisit.timeIn), formatTime(overnightVisit.timeIn), formatTime(overnightVisit.timeOut), "90.0 min"]);
+  assert.notEqual(overnight.rows[0].cells[1], formatDisplayDate(overnightVisit.timeOut));
+  assert.equal(overnightReport.summary.averageMinutes, 90);
+  assert.equal(overnight.rows[0].details.find((detail) => detail.label === "Date").value, formatDisplayDate(overnightVisit.timeIn));
+  const turnaroundCsv = lib.reportCsv("Turnaround", overnightReport.label, [overnight]);
+  assert.ok(turnaroundCsv.includes('"Date","Time in (PHT)","Time out (PHT)"'));
+  assert.ok(!turnaroundCsv.includes(formatDisplayDate(overnightVisit.timeOut)));
   assert.deepEqual(vitals[0].cells.slice(1), [3, 3, 3]);
   assert.deepEqual(vitals[1].cells.slice(1), [2, 2, 2]);
   assert.equal(vitals[2].cells[1], 2);
@@ -439,6 +508,35 @@ async function main() {
     "2026-10-31T16:00:00.000Z",
   );
   const { accomplishmentRange } = load("src/lib/report-period.ts");
+  // Exercise the real archive middleware: query mocks alone miss its in-place
+  // relation changes, which must never accumulate across report requests.
+  const { archiveFilter } = load("src/lib/archive-filter.ts");
+  const reportQueries = [];
+  const middlewarePrisma = {
+    visit: {
+      findMany: (args) => archiveFilter(
+        { model: "Visit", action: "findMany", args },
+        async (params) => {
+          reportQueries.push(JSON.stringify(params.args));
+          return [];
+        },
+      ),
+    },
+    $transaction: (operations) => Promise.all(operations),
+  };
+  const isolatedData = load("src/lib/monthly-report-data.ts", {
+    "@/lib/prisma": { prisma: middlewarePrisma },
+  });
+  const monthlyRange = accomplishmentRange({ month: "2026-10" });
+  for (let attempt = 0; attempt < 10; attempt++) {
+    await isolatedData.getMonthlyReports("clinic-a", "2026-10", lib.defaultThresholds);
+    await isolatedData.getAccomplishmentReports("clinic-a", monthlyRange, lib.defaultThresholds);
+  }
+  for (let index = 3; index < reportQueries.length; index++) {
+    assert.equal(reportQueries[index], reportQueries[index % 3],
+      "Archive predicates must stay identical across repeated report opens");
+  }
+  console.log("PASS: real archive middleware does not accumulate nested predicates across report opens or tabs.");
   const { safeReportReturnTo, reportPatientHref } = load("src/lib/report-navigation.ts");
   for (const unsafe of ["https://example.com/reports/monthly", "//example.com/reports/monthly", "/reports/monthly/../accounts", "/reports/monthly-other", "/patients"]) assert.equal(safeReportReturnTo(unsafe), undefined);
   const originReport = "/reports/monthly?period=weekly&date=2026-10-08&tab=accomplishment&systolic=150";

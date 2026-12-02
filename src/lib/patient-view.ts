@@ -1058,9 +1058,7 @@ async function getQueueRowsByVisitWhere(
     include: {
       visits: {
         where: visitWhere,
-        orderBy: {
-          timeIn: "desc",
-        },
+        orderBy: [{ timeIn: "desc" }, { id: "desc" }],
         take: 1,
         include: {
           requests: true,
@@ -1082,6 +1080,11 @@ async function getQueueRowsByVisitWhere(
       isCarriedOverQueue,
     }))
     .sort((a, b) => {
+      if (!isCarriedOverQueue) {
+        // Today's arrivals stay newest first, even when their status changes.
+        return b.latestVisitTimestamp - a.latestVisitTimestamp ||
+          b.latestVisitId.localeCompare(a.latestVisitId) || a.id.localeCompare(b.id);
+      }
       return (
         (statusPriority[a.statusCode] ?? 99) - (statusPriority[b.statusCode] ?? 99) ||
         a.latestVisitTimestamp - b.latestVisitTimestamp ||

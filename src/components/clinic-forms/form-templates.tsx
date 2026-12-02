@@ -664,7 +664,7 @@ function MedicalAllowanceForm({ data }: { data: ClinicFormData }) {
           <div className="allowance-signature-row">
             <span>Reviewed and Validated by:</span>
             <Signatory
-              name={data.signatory.nurseName}
+              name={data.selectedVisit?.nurseOnDuty ?? ""}
               position={data.signatory.nursePosition}
             />
           </div>

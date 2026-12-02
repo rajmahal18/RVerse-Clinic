@@ -21,13 +21,17 @@ async function main() {
   let user = { id: "records-user", name: "Records Staff", role: "RECORDS", clinicId: "clinic-a" };
   let patientExists = true;
   let openVisit = null;
+  let queuePatients = [];
   const queries = [];
   const creates = [];
   const logs = [];
   const prisma = {
+    $transaction: async (task) => task(prisma),
+    $queryRaw: async () => [],
+    activityLog: { create: async ({ data }) => logs.push(data) },
     patient: {
       count: async () => 0,
-      findMany: async (query) => { queries.push(query); return []; },
+      findMany: async (query) => { queries.push(query); return queuePatients; },
       findFirst: async (query) => {
         assert.equal(query.where.clinicId, user.clinicId);
         return patientExists ? { id: "patient-a" } : null;
@@ -44,7 +48,9 @@ async function main() {
   const mocks = {
     "@/lib/prisma": { prisma },
     "@/lib/auth": { getCurrentUser: async () => user },
-    "@/lib/date-time": { getDayRange: () => ({ start: new Date("2026-10-06T00:00:00Z"), end: new Date("2026-10-07T00:00:00Z") }) },
+    "@/lib/date-time": { ...load("src/lib/date-time.ts", {}), getDayRange: () => ({ start: new Date("2026-10-06T00:00:00Z"), end: new Date("2026-10-07T00:00:00Z") }) },
+    "@/lib/patient-medical-info": { vaccineHistoryEntries: () => [] },
+    "@/lib/service-state": { closedWithoutService: () => false },
     "@/lib/csrf": { assertValidCsrfToken: async () => {} },
     "@/lib/service-settings": { requireAvailableServices: async () => {} },
     "@/lib/activity-log": { writeActivityLog: async (log) => logs.push(log) },
@@ -83,6 +89,28 @@ async function main() {
       assert.ok(query.where.OR.length, "Search must remain active");
     }
   }
+  const queuePatient = (id, hour, status, lastName = id) => ({
+    id, patientNumber: id, firstName: "Sample", lastName, gender: "FEMALE",
+    birthDate: new Date("1990-01-01"), createdAt: new Date("2026-01-01"),
+    visits: [{ id: `visit-${id}`, timeIn: new Date(`2026-10-06T${hour}:00:00Z`), status, requests: [] }],
+  });
+  queuePatients = [queuePatient("old", "01", "IN_PROGRESS"), queuePatient("middle", "02", "QUEUED"),
+    queuePatient("new", "03", "COMPLETED"), queuePatient("tie-a", "04", "QUEUED", "Same"), queuePatient("tie-b", "04", "CANCELLED", "Same")];
+  const expected = ["tie-b", "tie-a", "new", "middle", "old"];
+  let sorted = await view.getTodaysPatientQueueSections(1, 1, 25);
+  assert.deepEqual(sorted.todaysQueue.rows.map(row => row.id), expected);
+  assert.deepEqual(sorted.previousQueue.rows.map(row => row.id), ["old", "middle", "tie-a", "new", "tie-b"], "Previous queue priority stays unchanged");
+  assert.deepEqual(queries.at(-1).include.visits.orderBy, [{ timeIn: "desc" }, { id: "desc" }]);
+  queuePatients.reverse();
+  queuePatients.find(patient => patient.id === "new").visits[0].status = "IN_PROGRESS";
+  sorted = await view.getTodaysPatientQueueSections(1, 1, 25, "Sample");
+  assert.deepEqual(sorted.todaysQueue.rows.map(row => row.id), expected, "Arrival order is stable across query order, search, and status changes");
+  queuePatients = Array.from({ length: 21 }, (_, index) => queuePatient(`paged-${String(index).padStart(2, "0")}`, String(index).padStart(2, "0"), "QUEUED"));
+  const firstPage = await view.getTodaysPatientQueueSections(1, 1, 10);
+  const secondPage = await view.getTodaysPatientQueueSections(1, 2, 10);
+  const thirdPage = await view.getTodaysPatientQueueSections(1, 3, 10);
+  assert.deepEqual([...firstPage.todaysQueue.rows, ...secondPage.todaysQueue.rows, ...thirdPage.todaysQueue.rows].map(row => row.id), [...queuePatients].reverse().map(patient => patient.id));
+  queuePatients = [];
   user = null;
   queries.length = 0;
   const empty = await view.getTodaysPatientQueueSections();

@@ -1,4 +1,8 @@
 "use server";
+import { createPersonalItemRequests } from "@/lib/personal-item-requests";
+import { isPasswordChangeDue, passwordChangeDueAt } from "@/lib/password-policy";
+import { requireApprovalStock } from "@/lib/item-approval";
+import { followUpDate, lockedFollowUp, requireFollowUpNurse, isAvailableFollowUpNurse, followUpClinicalRoles, followUpDetailFields, followUpDetailChanges } from "@/lib/follow-up-monitoring";
 import { closedWithoutService, closedWithoutServiceLabel } from "@/lib/service-state";
 import { manageRecordAction } from "@/app/actions/record-management";
 import { cancelVisitService, requireActiveMedicineVisit, requireActiveServiceVisit, getLockedMedicineRequest } from "@/lib/visit-cancellation";
@@ -590,6 +594,8 @@ export async function updatePatientAction(formData: FormData) {
 
 export async function createVisitAction(formData: FormData) {
   const patientId = requiredString(formData, "patientId");
+  const followUpId = optionalString(formData, "followUpId");
+  let returnVisitId: string | null = null;
   await runAction(
     formData,
     `/patients/${patientId}`,
@@ -607,18 +613,30 @@ export async function createVisitAction(formData: FormData) {
         user.role === UserRole.RECORDS || user.role === UserRole.DOCTOR || user.role === UserRole.ADMIN
           ? null
           : user.name;
-      const patient = await prisma.patient.findFirst({
+      await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "Patient" WHERE id = ${patientId} FOR UPDATE`;
+      const patient = await tx.patient.findFirst({
         where: { id: patientId, clinicId: user.clinicId },
         select: { id: true },
       });
       if (!patient) throw new Error("The selected patient was not found.");
+      const followUp = followUpId ? await lockedFollowUp(tx, followUpId, user.clinicId, patientId) : null;
+      if (followUp && (followUp.visit.patientId !== patientId || followUp.status !== "SCHEDULED")) throw new Error("This follow-up is no longer scheduled for this patient.");
+      if (followUp && followUpDetailFields.some(field => formData.has(field)) && !followUpClinicalRoles.includes(user.role)) throw new Error("Only clinical staff can update follow-up details.");
+      const followUpDetails = followUp ? await followUpDetailChanges(tx, user.clinicId, followUp, formData) : null;
+      if (followUp?.returnVisit && !followUp.returnVisit.deletedAt && followUp.returnVisit.status !== "CANCELLED") {
+        if (Object.entries(followUpDetails!.data).some(([field, value]) => value !== (followUp[field as "remarks" | "monitoringRemarks" | "assignedNurseId"] || null))) throw new Error("This follow-up has changed. Refresh before queuing.");
+        returnVisitId = followUp.returnVisit.id;
+        return;
+      }
+      if (followUp && String(formData.get("version") ?? "") !== followUp.updatedAt.toISOString()) throw new Error("This follow-up has changed. Refresh before queuing.");
       const requestTypes = selectedRequestTypes(formData);
       if (!requestTypes.length) {
         throw new Error("Select at least one service requested.");
       }
       await requireAvailableServices(user.clinicId, requestTypes);
       if (requestTypes.includes(RequestType.REFERRAL) && !optionalString(formData,"referralReason")) throw new Error("Enter the reason for referral.");
-      const existingOpenVisit = await prisma.visit.findFirst({
+      const existingOpenVisit = await tx.visit.findFirst({
         where: {
           patientId,
           deletedAt: null,
@@ -632,12 +650,12 @@ export async function createVisitAction(formData: FormData) {
         throw new Error("This patient already has an open visit.");
       }
 
-      const visit = await prisma.visit.create({
+      const visit = await tx.visit.create({
         data: {
           patientId,
           timeIn: new Date(),
           status: VisitStatus.QUEUED,
-          nurseOnDuty,
+          nurseOnDuty: followUp ? (isAvailableFollowUpNurse(followUpDetails!.nurse) ? followUpDetails!.nurse!.name : null) : nurseOnDuty,
           referralReason: optionalString(formData,"referralReason"),
           requests: {
             create: requestTypes.map((type) => ({ type })),
@@ -648,21 +666,32 @@ export async function createVisitAction(formData: FormData) {
         },
       });
 
-      await writeActivityLog({
+      if (followUp) {
+        await tx.followUp.update({ where: { id: followUp.id }, data: { ...followUpDetails!.data, returnVisitId: visit.id } });
+        returnVisitId = visit.id;
+      }
+      await tx.activityLog.create({ data: {
         clinicId: visit.patient.clinicId,
+        userId: user.id,
         module: "Patient Records",
         action: "Queue visit",
         entityType: "Visit",
         entityId: visit.id,
         description: `Queued visit for ${visit.patient.lastName}, ${visit.patient.firstName}.`,
+        ...(followUp ? { metadata: { followUpId: followUp.id, originalVisitId: followUp.visitId, monitoringDetails: {
+          before: { instructions: followUp.remarks, monitoringRemarks: followUp.monitoringRemarks, assignedNurseId: followUp.assignedNurseId },
+          after: followUpDetails!.data,
+        } } } : {}),
+      } });
       });
     },
     { type: "Patient", id: patientId },
   );
 
   revalidatePath("/todays-patients");
+  if (followUpId) revalidatePath("/follow-ups");
   revalidatePath(`/patients/${patientId}`);
-  redirect(`/patients/${patientId}`);
+  redirect(`/patients/${patientId}${returnVisitId ? `?visitId=${returnVisitId}` : ""}`);
 }
 
 export async function startVisitAction(formData: FormData) {
@@ -1544,49 +1573,7 @@ export async function createItemRequestAction(formData: FormData) {
         UserRole.PHARMACIST,
         UserRole.SUPPLY_OFFICER,
       ]);
-      const inventoryItemId = requiredString(formData, "inventoryItemId");
-      const inventoryItem = await prisma.inventoryItem.findUnique({
-        where: { id: inventoryItemId },
-      });
-      if (!inventoryItem)
-        throw new Error("Selected inventory item was not found.");
-      if (
-        inventoryItem.category === InventoryCategory.MEDICINE &&
-        (!inventoryItem.isRequestable ||
-          inventoryItem.stock <= 0 ||
-          (inventoryItem.expirationDate &&
-            formatDateKey(inventoryItem.expirationDate) <
-              formatDateKey(new Date())))
-      )
-        throw new Error("This medicine batch is unavailable for new requests.");
-      if (inventoryItem.clinicId !== user.clinicId) {
-        throw new Error("Selected inventory item was not found.");
-      }
-      const quantity = Number(formData.get("quantity") ?? 0);
-      if (!Number.isInteger(quantity) || quantity <= 0) {
-        throw new Error("Quantity must be a positive whole number.");
-      }
-
-      const request = await prisma.medicineRequest.create({
-        data: {
-          inventoryItemId,
-          requestedByUserId: user.id,
-          itemName: inventoryItem.name,
-          quantity,
-          remarks: optionalString(formData, "remarks"),
-          status: "REQUESTED",
-        },
-      });
-
-      await writeActivityLog({
-        clinicId: inventoryItem.clinicId,
-        userId: user.id,
-        module: "Medicines",
-        action: "Request inventory item",
-        entityType: "MedicineRequest",
-        entityId: request.id,
-        description: `Requested ${quantity} ${inventoryCategoryLabel(inventoryItem.category).toLowerCase()} item ${inventoryItem.name}.`,
-      });
+      await createPersonalItemRequests(user, formData);
     },
   );
 
@@ -1713,15 +1700,19 @@ export async function scheduleFollowUpAction(formData: FormData) {
   const visitId = requiredString(formData, "visitId");
   await runAction(formData, `/patients/${patientId}`, "Follow-ups", "Schedule follow-up", async () => {
     const user = await requireRole([UserRole.ADMIN, UserRole.DOCTOR, UserRole.NURSE, UserRole.DOCTOR_NURSE]);
-    const scheduledFor = parseDate(requiredString(formData, "scheduledFor"));
+    const scheduledFor = followUpDate(requiredString(formData, "scheduledFor"));
     const remarks = optionalString(formData, "remarks");
+    const assignedNurseId = optionalString(formData, "assignedNurseId");
+    const monitoringRemarks = optionalString(formData, "monitoringRemarks");
     if (remarks && remarks.length > 1000) throw new Error("Follow-up remarks must be 1,000 characters or fewer.");
+    if (monitoringRemarks && monitoringRemarks.length > 1000) throw new Error("Monitoring remarks must be 1,000 characters or fewer.");
     await prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM "Visit" WHERE id = ${visitId} FOR UPDATE`;
       await ensureOpenVisitForPatient(tx, patientId, visitId, { allowQueued: false });
       await requireNoPendingMedicineDecision(tx, visitId);
+      await requireFollowUpNurse(tx, user.clinicId, assignedNurseId);
       const createdFollowUp = await tx.followUp.create({
-        data: { visitId, scheduledFor, remarks },
+        data: { visitId, scheduledFor, remarks, assignedNurseId, monitoringRemarks },
         include: { visit: { include: { patient: true } } },
       });
       await tx.visit.update({ where: { id: visitId }, data: { status: VisitStatus.FOR_FOLLOW_UP } });
@@ -1733,7 +1724,7 @@ export async function scheduleFollowUpAction(formData: FormData) {
         entityType: "FollowUp",
         entityId: createdFollowUp.id,
         description: `Scheduled follow-up for ${createdFollowUp.visit.patient.lastName}, ${createdFollowUp.visit.patient.firstName}.`,
-        metadata: { scheduledFor: scheduledFor.toISOString(), remarks: remarks ?? null },
+        metadata: { scheduledFor: scheduledFor.toISOString(), remarks: remarks ?? null, assignedNurseId, monitoringRemarks },
       } });
     });
   }, { type: "Visit", id: visitId });
@@ -2278,7 +2269,7 @@ export async function resolveItemRequestAction(formData: FormData) {
     const user = await requireRole([UserRole.ADMIN, UserRole.PHARMACIST, UserRole.SUPPLY_OFFICER]);
     if (decision !== "REJECT" && decision !== "APPROVE") throw new Error("Invalid request decision.");
     if (rejectionReason && rejectionReason.length > 500) throw new Error("Rejection reason must be 500 characters or fewer.");
-    const result = await prisma.$transaction(async (tx) => {
+    await prisma.$transaction(async (tx) => {
       const initialRequest = await tx.medicineRequest.findUnique({ where: { id: requestId }, include: { inventoryItem: true, visit: { include: { patient: true } } } });
       if (!initialRequest) throw new Error("This request is no longer pending.");
       const request = await getLockedMedicineRequest(tx, initialRequest, user.clinicId);
@@ -2288,17 +2279,17 @@ export async function resolveItemRequestAction(formData: FormData) {
         throw new Error("This request is no longer pending.");
       }
       if (decision === "REJECT") {
-        const updatedRequest = await tx.medicineRequest.update({ where: { id: requestId }, data: {
+        await tx.medicineRequest.update({ where: { id: requestId }, data: {
           status: "REJECTED",
           resolvedAt: new Date(),
           ...(rejectionReason ? { remarks: [request.remarks, `Rejection reason: ${rejectionReason}`].filter(Boolean).join("\n") } : {}),
         } });
-        return { request: updatedRequest, clinicId: requestClinicId };
+      } else {
+        const approvalItem = await requireApprovalStock(tx, request.inventoryItemId, user.clinicId, request.quantity, request.itemName);
+        await tx.medicineRequest.update({ where: { id: requestId }, data: { status: "APPROVED", resolvedAt: new Date(), inventoryItemId: approvalItem.id } });
       }
-      const updatedRequest = await tx.medicineRequest.update({ where: { id: requestId }, data: { status: "APPROVED", resolvedAt: new Date() } });
-      return { request: updatedRequest, clinicId: requestClinicId };
+      await tx.activityLog.create({ data: { clinicId: requestClinicId, userId: user.id, module: "Medicines", action: `${decision} item request`, entityType: "MedicineRequest", entityId: request.id, description: `${decision === "REJECT" ? "Rejected" : "Approved"} request for ${request.quantity} ${request.itemName}.${rejectionReason ? ` Rejection reason: ${rejectionReason}` : ""}` } });
     });
-    await writeActivityLog({ clinicId: result.clinicId, userId: user.id, module: "Medicines", action: `${decision} item request`, entityType: "MedicineRequest", entityId: result.request.id, description: `${decision === "REJECT" ? "Rejected" : "Approved"} request for ${result.request.quantity} ${result.request.itemName}.${rejectionReason ? ` Rejection reason: ${rejectionReason}` : ""}` });
   }, { type: "MedicineRequest", id: requestId });
   revalidatePath("/item-requests"); revalidatePath("/inventory"); redirect("/item-requests");
 }
@@ -2553,7 +2544,7 @@ export async function loginAction(formData: FormData) {
       where: { email },
     });
 
-    if (!user || !user.isActive || !verifyPassword(password, user.passwordHash)) {
+    if (!user || !user.isActive || !verifyPassword(password, user.passwordHash) || (user.mustChangePassword && (!user.temporaryPasswordExpiresAt || user.temporaryPasswordExpiresAt.getTime() <= Date.now()))) {
       await recordLoginAttempt(email, ipAddress, false);
       await writeActivityLog({
         clinicId: user?.clinicId,
@@ -2577,6 +2568,8 @@ export async function loginAction(formData: FormData) {
         email: user.email,
         role: user.role,
         sessionVersion: user.sessionVersion,
+        mustChangePassword: user.mustChangePassword === true,
+        passwordChangeDueAt: passwordChangeDueAt(user).getTime(),
       })
     );
 
@@ -2591,7 +2584,7 @@ export async function loginAction(formData: FormData) {
       metadata: { ipAddress },
     });
 
-    return next;
+    return user.mustChangePassword || isPasswordChangeDue(user) ? "/change-password" : next;
   });
 
   redirect(destination);

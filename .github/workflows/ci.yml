@@ -57,6 +57,9 @@ jobs:
       - name: Mocked production regression checks
         run: npm run check:production
 
+      - name: Clinic regression checks with isolated fixtures
+        run: npm run check:regressions
+
       # Numbering uses an in-memory PGlite fixture. QR checks use synthetic labels.
       - name: Patient labels with isolated fixtures
         run: npm run check:patient-labels
@@ -78,6 +81,12 @@ jobs:
           export CHROME_PATH
           "$CHROME_PATH" --version
           npm run check:clinic-layout
+
+      - name: Clinic browser regression checks
+        run: |
+          CHROME_PATH="$(command -v google-chrome)"
+          export CHROME_PATH
+          npm run check:regressions -- --browser
 
       # Audit the committed dependency graph even when an earlier check fails.
       # Fail for findings at any severity or when the audit service is unavailable.

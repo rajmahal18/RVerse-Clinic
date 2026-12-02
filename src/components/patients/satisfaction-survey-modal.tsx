@@ -43,6 +43,7 @@ export function SatisfactionSurveyModal({
   visitId,
   serviceAvailed,
   agencyName = "",
+  agencyOptions = [],
   patientSex = "",
   patientAge,
   survey,
@@ -53,6 +54,7 @@ export function SatisfactionSurveyModal({
   visitId: string;
   serviceAvailed: string;
   agencyName?: string;
+  agencyOptions?: string[];
   patientSex?: string;
   patientAge?: number;
   survey: SurveyValues | null;
@@ -107,7 +109,7 @@ export function SatisfactionSurveyModal({
               Customer type
               <select
                 name="customerType"
-                defaultValue={survey?.customerType || ""}
+                defaultValue={survey ? survey.customerType || "" : "Employee"}
                 className="h-10 rounded-xl border px-3 font-normal"
               >
                 <option value="">Did not specify</option>
@@ -120,16 +122,20 @@ export function SatisfactionSurveyModal({
               Patient agency
               <input
                 name="agencyName"
+                list={`agency-offices-${visitId}`}
                 defaultValue={survey ? survey.agencyName || "" : agencyName}
                 maxLength={180}
                 className="h-10 rounded-xl border px-3 font-normal"
               />
+              <datalist id={`agency-offices-${visitId}`}>
+                {agencyOptions.map((name) => <option key={name} value={name} />)}
+              </datalist>
             </label>
             <label className="grid gap-1 text-sm font-semibold">
               Client type
               <select
                 name="clientType"
-                defaultValue={survey?.clientType || "Citizen"}
+                defaultValue={survey ? survey.clientType || "Citizen" : "Government"}
                 className="h-10 rounded-xl border px-3 font-normal"
               >
                 <option value="Citizen">Citizen</option>

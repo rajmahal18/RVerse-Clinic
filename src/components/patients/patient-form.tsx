@@ -55,10 +55,12 @@ export function PatientForm({
   action,
   values,
   submitLabel,
+  agencyOptions = AGENCIES,
 }: {
   action: (formData: FormData) => void | Promise<void>;
   values?: PatientFormValues;
   submitLabel: string;
+  agencyOptions?: readonly string[];
 }) {
   return (
     <form action={action} className="grid gap-4 rounded-2xl border bg-white p-4 shadow-soft md:grid-cols-2 md:p-5">
@@ -109,10 +111,10 @@ export function PatientForm({
         Agency / Office
         <select name="agency" defaultValue={values?.agency} className="h-10 rounded-xl border bg-white px-3 font-normal">
           <option value="">Select agency / office</option>
-          {values?.agency && !(AGENCIES as readonly string[]).includes(values.agency) ? (
+          {values?.agency && !agencyOptions.includes(values.agency) ? (
             <option value={values.agency}>{values.agency}</option>
           ) : null}
-          {AGENCIES.map((agency) => (
+          {agencyOptions.map((agency) => (
             <option key={agency} value={agency}>
               {agency}
             </option>

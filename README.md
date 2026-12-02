@@ -1,5 +1,7 @@
 # Clinic System Layout Prototype
 
+For the latest changes, see [Patch Notes](CHANGELOG.md).
+
 For current self-hosted production preparation, use
 [OCM VM deployment](docs/ocm-deployment.md). The prototype scope statements below
 are historical; the current application includes database-backed workflows,

@@ -37,6 +37,8 @@ import { VisitHistoryViewer } from "@/components/patients/visit-history-viewer";
 import { ChiefComplaintField } from "@/components/patients/chief-complaint-field";
 import { ServiceRequestedFields } from "@/components/patients/service-requested-fields";
 import { SatisfactionSurveyModal } from "@/components/patients/satisfaction-survey-modal";
+import { getAgencyOffices } from "@/lib/agency-offices";
+import { getFollowUpStaff } from "@/lib/follow-up-monitoring";
 import { AutosaveForm } from "@/components/patients/autosave-form";
 import {
   MedicineRequestModal,
@@ -112,6 +114,8 @@ export async function PatientProfile({
     getCurrentUser(),
   ]);
   const newVisitRequests = availableRequests.filter(option => option.isActive);
+  const offices = await getAgencyOffices(patient.clinicId);
+  const followUpNurses = await getFollowUpStaff(patient.clinicId);
   const complaintOptions = complaints.map(c => c.name);
   const canManageVisits = (
     [
@@ -803,6 +807,7 @@ export async function PatientProfile({
 
                             <div className="flex flex-wrap gap-2">
                               <SatisfactionSurveyModal
+                                agencyOptions={offices.names}
                                 patientId={patient.id}
                                 visitId={activeVisit.id}
                                 patientSex={patient.gender}
@@ -860,6 +865,8 @@ export async function PatientProfile({
                             </div>
                             <div className="flex flex-wrap gap-2">
                               <FollowUpScheduleModal
+                                nurses={followUpNurses}
+                                nurseOnDuty={activeVisit.nurseOnDuty}
                                 action={scheduleFollowUpAction}
                                 patientId={patient.id}
                                 visitId={activeVisit.id}

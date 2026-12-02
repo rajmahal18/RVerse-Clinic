@@ -3,6 +3,10 @@ import { createHmac, timingSafeEqual } from "crypto";
 import { AUTH_COOKIE_NAME } from "@/lib/auth-constants";
 import { AUTH_COOKIE_SECURE, getAuthSecret } from "@/lib/security-config";
 import { prisma } from "@/lib/prisma";
+import {
+  isPasswordChangeDue,
+  passwordChangeDueAt,
+} from "@/lib/password-policy";
 
 const SESSION_DAYS = 7;
 
@@ -11,6 +15,8 @@ type SessionPayload = {
   email: string;
   role: string;
   sessionVersion: number;
+  mustChangePassword?: boolean;
+  passwordChangeDueAt?: number;
   exp: number;
 };
 
@@ -19,7 +25,9 @@ function encodePayload(payload: SessionPayload) {
 }
 
 function signPayload(encodedPayload: string) {
-  return createHmac("sha256", getAuthSecret()).update(encodedPayload).digest("base64url");
+  return createHmac("sha256", getAuthSecret())
+    .update(encodedPayload)
+    .digest("base64url");
 }
 
 export function createSessionToken(payload: Omit<SessionPayload, "exp">) {
@@ -30,14 +38,16 @@ export function createSessionToken(payload: Omit<SessionPayload, "exp">) {
   return `${encodedPayload}.${signature}`;
 }
 
-export function verifySessionToken(token: string | undefined): SessionPayload | null {
+export function verifySessionToken(
+  token: string | undefined,
+): SessionPayload | null {
   if (!token) {
     return null;
   }
 
-  const [encodedPayload, signature] = token.split(".");
+  const [encodedPayload, signature, extra] = token.split(".");
 
-  if (!encodedPayload || !signature) {
+  if (!encodedPayload || !signature || extra !== undefined) {
     return null;
   }
 
@@ -50,9 +60,21 @@ export function verifySessionToken(token: string | undefined): SessionPayload | 
   }
 
   try {
-    const payload = JSON.parse(Buffer.from(encodedPayload, "base64url").toString("utf8")) as SessionPayload;
+    const payload = JSON.parse(
+      Buffer.from(encodedPayload, "base64url").toString("utf8"),
+    ) as SessionPayload;
 
-    if (!payload.userId || !payload.email || typeof payload.sessionVersion !== "number" || payload.exp < Date.now()) {
+    if (
+      typeof payload.userId !== "string" ||
+      !payload.userId ||
+      typeof payload.email !== "string" ||
+      !payload.email ||
+      !Number.isSafeInteger(payload.sessionVersion) ||
+      payload.sessionVersion < 0 ||
+      typeof payload.exp !== "number" ||
+      !Number.isFinite(payload.exp) ||
+      payload.exp <= Date.now()
+    ) {
       return null;
     }
 
@@ -79,7 +101,9 @@ export async function clearAuthCookie() {
   cookieStore.delete(AUTH_COOKIE_NAME);
 }
 
-export async function getCurrentUser() {
+export async function getCurrentUser(
+  options: { allowPasswordChange?: boolean } = {},
+) {
   const cookieStore = await cookies();
   const session = verifySessionToken(cookieStore.get(AUTH_COOKIE_NAME)?.value);
 
@@ -87,7 +111,7 @@ export async function getCurrentUser() {
     return null;
   }
 
-  return prisma.user.findFirst({
+  const user = await prisma.user.findFirst({
     where: {
       id: session.userId,
       email: session.email,
@@ -100,6 +124,26 @@ export async function getCurrentUser() {
       name: true,
       email: true,
       role: true,
+      sessionVersion: true,
+      mustChangePassword: true,
+      temporaryPasswordExpiresAt: true,
+      passwordChangedAt: true,
+      createdAt: true,
     },
   });
+  if (
+    user?.mustChangePassword &&
+    (!options.allowPasswordChange ||
+      !user.temporaryPasswordExpiresAt ||
+      user.temporaryPasswordExpiresAt.getTime() <= Date.now())
+  )
+    return null;
+  if (!user) return null;
+  const passwordChangeRequired = isPasswordChangeDue(user);
+  if (passwordChangeRequired && !options.allowPasswordChange) return null;
+  return {
+    ...user,
+    passwordChangeRequired,
+    passwordChangeDueAt: passwordChangeDueAt(user),
+  };
 }

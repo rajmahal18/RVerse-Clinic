@@ -18,6 +18,16 @@ export function getActionErrorMessage(error: unknown) {
     if (error.code === "P2025") {
       return "The selected record was not found.";
     }
+    return "The database could not complete this action. Try again or contact the administrator.";
+  }
+
+  if (error instanceof Prisma.PrismaClientValidationError ||
+      error instanceof Prisma.PrismaClientUnknownRequestError ||
+      error instanceof Prisma.PrismaClientInitializationError ||
+      error instanceof Prisma.PrismaClientRustPanicError) {
+    // Prisma messages can embed submitted clinical fields and server paths.
+    // Never send these diagnostics to query strings or browser history.
+    return "The database could not complete this action. Try again or contact the administrator.";
   }
 
   if (error instanceof Error && error.message) {

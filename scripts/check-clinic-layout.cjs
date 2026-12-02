@@ -76,6 +76,7 @@ async function main() {
         role: "ADMIN", userInitials: "SA", medicineExpiry: { expired: 0, expiringSoon: 0 },
       }, React.createElement("div", { style: { minHeight: "2400px" } }, "Patient Profile")), width);
       await assertNoOverflow(`Shell ${width}`);
+      assert.equal(await page.getByRole("link", { name: "Change password", exact: true }).getAttribute("href"), "/change-password");
       await assertSingleLineRegion();
       const visibleLogos = await page.locator('img[alt="Bangsamoro seal"]').evaluateAll((images) => images
         .filter((image) => image.getBoundingClientRect().width && image.getBoundingClientRect().x >= 0)

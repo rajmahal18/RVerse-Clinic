@@ -32,7 +32,7 @@ webpack.init();
       await page.getByRole("button",{name:"Save Follow-up",exact:true}).click();
       assert.equal(await page.evaluate(()=>window.calls||0),width===320?0:1);
       await page.getByLabel("Follow-up date and time").fill("2026-12-01T09:30");
-      await page.getByLabel("Remarks (optional)").fill("Review blood pressure");
+      await page.getByLabel("Follow-up instructions (optional)").fill("Review blood pressure");
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),`Overflow at ${width}`);
       if(width===320){
         await page.getByRole("button",{name:"Save Follow-up",exact:true}).click();

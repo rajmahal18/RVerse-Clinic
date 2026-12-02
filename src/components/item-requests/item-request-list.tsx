@@ -15,6 +15,8 @@ export type ItemRequestListRow = {
   quantity: number;
   status: string;
   blockedReason?: string;
+  approvalBlockedReason?: string;
+  approvalWarning?: string;
   patientName: string;
   requestedBy: string;
   frequency: string;
@@ -38,7 +40,7 @@ function StatusPill({ status }: { status: string }) {
   return <span className={`inline-flex rounded-full px-2.5 py-1 text-[11px] font-black tracking-wide ${tone}`}>{label}</span>;
 }
 
-function DecisionActions({ requestId, compact = false }: { requestId: string; compact?: boolean }) {
+function DecisionActions({ requestId, compact = false, approvalBlockedReason }: { requestId: string; compact?: boolean; approvalBlockedReason?: string }) {
   const [rejectOpen, setRejectOpen] = useState(false);
   const [rejectionReason, setRejectionReason] = useState("");
   return (
@@ -65,7 +67,7 @@ function DecisionActions({ requestId, compact = false }: { requestId: string; co
           <Button type="button" variant="outline" className="text-rose-700" onClick={() => setRejectOpen(true)}>
             <X className="h-4 w-4" /> Reject
           </Button>
-          <Button name="decision" value="APPROVE" type="submit">
+          <Button name="decision" value="APPROVE" type="submit" disabled={Boolean(approvalBlockedReason)} title={approvalBlockedReason}>
             <Check className="h-4 w-4" /> Approve
           </Button>
         </div>
@@ -130,10 +132,12 @@ export function ItemRequestList({
                 Batch: {request.dosage || "-"} / {request.brandName || "-"} / Requested {request.createdAt}
               </p>
               {request.remarks ? <p className="mt-1 line-clamp-1 text-xs text-slate-500">Remarks: {request.remarks}</p> : null}
+              {request.approvalBlockedReason ? <p className="mt-1 text-xs font-semibold text-amber-700">{request.approvalBlockedReason}</p> : null}
+              {!request.approvalBlockedReason && request.approvalWarning ? <p className="mt-1 text-xs font-semibold text-amber-700">{request.approvalWarning}</p> : null}
             </button>
             {!historyView && canResolveRequests && !request.blockedReason ? (
               <div className="hidden md:block">
-                {request.status === "REQUESTED" ? <DecisionActions requestId={request.id} /> : null}
+                {request.status === "REQUESTED" ? <DecisionActions requestId={request.id} approvalBlockedReason={request.approvalBlockedReason} /> : null}
                 {request.status === "APPROVED" ? <ReleaseAction requestId={request.id} /> : null}
               </div>
             ) : null}
@@ -228,9 +232,11 @@ export function ItemRequestList({
             </div>
 
             {selectedRequest.blockedReason ? <p className="border-t px-4 py-3 text-sm text-slate-500">{selectedRequest.blockedReason}</p> : null}
+            {selectedRequest.approvalBlockedReason ? <p className="border-t px-4 py-3 text-sm font-semibold text-amber-700">{selectedRequest.approvalBlockedReason}</p> : null}
+            {!selectedRequest.approvalBlockedReason && selectedRequest.approvalWarning ? <p className="border-t px-4 py-3 text-sm font-semibold text-amber-700">{selectedRequest.approvalWarning}</p> : null}
             {!historyView && canResolveRequests && !selectedRequest.blockedReason ? (
               <div className="border-t bg-slate-50/70 p-4 md:px-5">
-                {selectedRequest.status === "REQUESTED" ? <DecisionActions key={selectedRequest.id} requestId={selectedRequest.id} compact /> : null}
+                {selectedRequest.status === "REQUESTED" ? <DecisionActions key={selectedRequest.id} requestId={selectedRequest.id} compact approvalBlockedReason={selectedRequest.approvalBlockedReason} /> : null}
                 {selectedRequest.status === "APPROVED" ? <ReleaseAction requestId={selectedRequest.id} compact /> : null}
               </div>
             ) : null}

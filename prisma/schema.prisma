@@ -84,6 +84,18 @@ model Clinic {
   diseaseCatalog DiseaseCatalog[]
   chiefComplaints ChiefComplaintCatalog[]
   serviceSettings ClinicServiceSetting[]
+  agencySettings AgencyOfficeSetting[]
+}
+
+model AgencyOfficeSetting {
+  id        String @id @default(cuid())
+  clinicId  String
+  nameKey   String
+  name      String
+  isActive  Boolean @default(true)
+  clinic    Clinic @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+
+  @@unique([clinicId, nameKey])
 }
 
 model User {
@@ -94,6 +106,9 @@ model User {
   displayName  String?
   email        String   @unique
   passwordHash String?
+  mustChangePassword Boolean @default(false)
+  temporaryPasswordExpiresAt DateTime?
+  passwordChangedAt DateTime?
   role         UserRole
   isActive     Boolean  @default(true)
   sessionVersion Int    @default(0)
@@ -104,6 +119,7 @@ model User {
   activityLogs ActivityLog[]
   drafts FormDraft[]
   medicineRequests MedicineRequest[]
+  assignedFollowUps FollowUp[]
 }
 
 model LoginAttempt {
@@ -216,7 +232,8 @@ model Visit {
   satisfactionSurvey ClientSatisfactionSurvey?
   referrals    Referral[]
   vaccinations VaccinationRecord[]
-  followUps    FollowUp[]
+  followUps    FollowUp[] @relation("FollowUpSourceVisit")
+  returnFollowUp FollowUp? @relation("FollowUpReturnVisit")
   labResults   LabResult[]
   drafts FormDraft[]
   diagnoses VisitDiagnosis[]
@@ -423,12 +440,18 @@ model FollowUp {
   status       FollowUpStatus @default(SCHEDULED)
   createdAt    DateTime       @default(now())
   updatedAt    DateTime       @updatedAt
+  assignedNurseId String?
+  monitoringRemarks String?
+  returnVisitId String? @unique
 
-  visit Visit @relation(fields: [visitId], references: [id], onDelete: Cascade)
+  visit Visit @relation("FollowUpSourceVisit", fields: [visitId], references: [id], onDelete: Cascade)
+  assignedNurse User? @relation(fields: [assignedNurseId], references: [id], onDelete: SetNull)
+  returnVisit Visit? @relation("FollowUpReturnVisit", fields: [returnVisitId], references: [id], onDelete: SetNull)
   labResults LabResult[]
 
   @@index([scheduledFor, status])
   @@index([visitId])
+  @@index([assignedNurseId, scheduledFor, status])
 }
 
 model InventoryItem {

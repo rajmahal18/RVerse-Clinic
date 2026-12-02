@@ -76,7 +76,7 @@ export default async function TodaysPatientsPage({
       <div className="grid gap-5">
         <QueueSection
           title="Today's Patient"
-          description="Manage today's appointments and patient queue."
+          description="Today's appointments, sorted by latest arrival first."
           result={result.todaysQueue}
         >
           <PatientTable

@@ -3,7 +3,7 @@ import {
   getAvailedServiceLabels,
   requestTypeLabels,
 } from "@/lib/clinic-services";
-import { formatDateTime, getMonthRange } from "@/lib/date-time";
+import { formatDateTime, formatDisplayDate, formatTime, getMonthRange } from "@/lib/date-time";
 import { ccQuestions, sqdQuestions, scale } from "@/lib/survey-questions";
 import { closedWithoutService } from "@/lib/service-state";
 
@@ -206,17 +206,19 @@ function genderRows(
   survey = false,
 ): ReportRow[] {
   return grouped(visits, labels).map(([id, group]) => {
-    // One demographic contribution per patient per group; latest survey wins.
+    // Survey demographics use each patient's latest response. Accomplishment
+    // demographics count every visit, while keeping unique patients separate.
     const people = survey
       ? latestSurveyPeople(group.visits)
       : distinct(group.visits);
+    const contributions = survey ? people : group.visits;
     return {
       id,
       cells: [
         group.name,
         people.length,
         ...counts(
-          people.map((v) =>
+          contributions.map((v) =>
             sex(
               survey ? v.satisfactionSurvey!.respondentSex : v.patient.gender,
             ),
@@ -225,12 +227,10 @@ function genderRows(
         ),
         group.visits.length,
       ],
-      details: people.map((v) =>
-        patientDetail(
-          v,
-          sex(survey ? v.satisfactionSurvey!.respondentSex : v.patient.gender),
-        ),
-      ),
+      details: contributions.map((v) => ({
+        ...patientDetail(v),
+        value: sex(survey ? v.satisfactionSurvey!.respondentSex : v.patient.gender),
+      })),
     };
   });
 }
@@ -288,7 +288,7 @@ export function buildMonthlyReports(
       eligible(v) && v.satisfactionSurvey && inRange(surveyDate(v), start, end),
   );
   const completedPatients = distinct(completed).length;
-  const serviceRows = genderRows(monthVisits, requested);
+  const serviceRows = genderRows(completed, requested);
   const cateredRows = grouped(completed, availed).map(([id, group]) => ({
     id,
     cells: [group.name, distinct(group.visits).length, group.visits.length],
@@ -312,18 +312,20 @@ export function buildMonthlyReports(
     id: v.id,
     cells: [
       `${v.patient.lastName}, ${v.patient.firstName}`,
-      formatDateTime(v.timeIn),
-      v.timeOut ? formatDateTime(v.timeOut) : "Missing",
+      formatDisplayDate(v.timeIn),
+      formatTime(v.timeIn),
+      v.timeOut ? formatTime(v.timeOut) : "Missing",
       minutes === null
         ? "Not available — check visit times"
         : `${minutes.toFixed(1)} min`,
     ],
     details: [
       patientDetail(v),
-      { label: "Recorded time in", value: formatDateTime(v.timeIn) },
+      { label: "Date", value: formatDisplayDate(v.timeIn) },
+      { label: "Recorded time in (PHT)", value: formatTime(v.timeIn) },
       {
-        label: "Recorded time out",
-        value: v.timeOut ? formatDateTime(v.timeOut) : "Missing",
+        label: "Recorded time out (PHT)",
+        value: v.timeOut ? formatTime(v.timeOut) : "Missing",
       },
       {
         label: "Services availed",
@@ -496,15 +498,15 @@ export function buildMonthlyReports(
   const genderColumns = [
     "Service requested",
     "Unique patients",
-    ...sexLabels,
-    "Visits",
+    ...sexLabels.map((label) => `${label} (visits)`),
+    "Completed visits",
   ];
   const accomplishment: ReportSection[] = [
     {
       id: "requested",
       title: "Gender distribution per service requested",
       description:
-        "Patients grouped by requested service, including those still in the queue.",
+        "Counts use completed visits per requested service, including repeat visits. Unique patients are counted separately. Queued and ongoing visits are excluded.",
       columns: genderColumns,
       rows: serviceRows,
     },
@@ -519,8 +521,8 @@ export function buildMonthlyReports(
     {
       id: "turnaround",
       title: "Patient turnaround time",
-      description: `Time spent per completed visit, including waiting.${missingTimes ? ` ${missingTimes} ${missingTimes === 1 ? "visit is" : "visits are"} excluded because the times are missing or incorrect.` : ""}`,
-      columns: ["Patient", "Time in (PHT)", "Time out (PHT)", "Turnaround"],
+      description: `Time spent per completed visit, including waiting. Date follows Time in (PHT), including visits that end on another day.${missingTimes ? ` ${missingTimes} ${missingTimes === 1 ? "visit is" : "visits are"} excluded because the times are missing or incorrect.` : ""}`,
+      columns: ["Patient", "Date", "Time in (PHT)", "Time out (PHT)", "Turnaround"],
       rows: durationRows,
     },
     {

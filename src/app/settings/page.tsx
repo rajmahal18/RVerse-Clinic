@@ -1,5 +1,7 @@
 
 import { FormFeedback } from "@/components/ui/form-feedback";
+import { AgencyOffices } from "@/components/settings/agency-offices";
+import { getAgencyOffices } from "@/lib/agency-offices";
 import { ArchiveRegistry } from "@/components/admin/archive-registry";
 import { ServiceSettings } from "@/components/admin/service-settings";
 import { addChiefComplaintAction } from "@/app/actions/workflow";
@@ -46,7 +48,7 @@ export default async function SettingsPage({
   const resolvedSearchParams = await searchParams;
   const user = await getCurrentUser();
   if (!user || user.role !== UserRole.ADMIN) redirect("/dashboard");
-  const selectedTab = ["archives", "services", "complaints", "diseases"].includes(resolvedSearchParams?.tab ?? "")
+  const selectedTab = ["archives", "services", "complaints", "diseases", "agencies"].includes(resolvedSearchParams?.tab ?? "")
     ? resolvedSearchParams!.tab! : "general";
   const [complaints, settings, diseases] = await Promise.all([
   selectedTab === "complaints" ? prisma.chiefComplaintCatalog.findMany({
@@ -59,6 +61,7 @@ export default async function SettingsPage({
     orderBy: { name: "asc" },
   }) : Promise.resolve([]),
   ]);
+  const offices = selectedTab === "agencies" ? await getAgencyOffices(user.clinicId) : null;
 
   return (
     <AppShell>
@@ -68,13 +71,7 @@ export default async function SettingsPage({
         message={resolvedSearchParams?.message}
       />
       <PatientRecordTabs
-        defaultTabId={
-          resolvedSearchParams?.tab === "archives" ? "archives" : resolvedSearchParams?.tab === "services" ? "services" : resolvedSearchParams?.tab === "complaints"
-            ? "complaints"
-            : resolvedSearchParams?.tab === "diseases"
-              ? "diseases"
-              : "general"
-        }
+        defaultTabId={selectedTab}
         tabs={[
           {id:"archives",label:"ARCHIVES",href:"/settings?tab=archives",content:selectedTab === "archives" ? <ArchiveRegistry clinicId={user.clinicId} kind={resolvedSearchParams?.archiveKind} page={resolvedSearchParams?.archivePage} /> : null},
           {id:"services",label:"SERVICES",href:"/settings?tab=services",content:selectedTab === "services" ? <ServiceSettings clinicId={user.clinicId} /> : null},
@@ -325,6 +322,7 @@ export default async function SettingsPage({
             label: "DISEASE MASTER LIST",
             content: <DiseaseMasterList diseases={diseases} />,
           },
+          { id: "agencies", label: "AGENCIES / OFFICES", href: "/settings?tab=agencies", content: offices ? <AgencyOffices {...offices} /> : null },
         ]}
       />
     </AppShell>

@@ -151,12 +151,14 @@ export function ReferralScheduleModal({ action, patientId, visitId, referralReas
   );
 }
 
-export function FollowUpScheduleModal({ action, patientId, visitId, disabled = false, disabledReason }: {
+export function FollowUpScheduleModal({ action, patientId, visitId, disabled = false, disabledReason, nurses = [], nurseOnDuty }: {
   action: Action;
   patientId: string;
   visitId: string;
   disabled?: boolean;
   disabledReason?: string;
+  nurses?: { id: string; name: string; label: string }[];
+  nurseOnDuty?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [pending, setPending] = useState(false);
@@ -201,8 +203,17 @@ export function FollowUpScheduleModal({ action, patientId, visitId, disabled = f
               <input name="scheduledFor" type="datetime-local" required className="h-10 w-full min-w-0 max-w-full rounded-lg border px-3 font-normal" />
             </label>
             <label className="grid min-w-0 gap-1 text-sm font-semibold">
-              Remarks (optional)
+              Follow-up instructions (optional)
               <textarea name="remarks" maxLength={1000} rows={3} className="w-full min-w-0 rounded-lg border px-3 py-2 font-normal" />
+            </label>
+            <label className="grid min-w-0 gap-1 text-sm font-semibold">Assigned nurse
+              <select name="assignedNurseId" defaultValue={nurses.find(nurse => nurse.name === nurseOnDuty)?.id ?? ""} className="h-10 w-full min-w-0 max-w-full rounded-lg border bg-white px-3 font-normal">
+                <option value="">Unassigned (visible to nursing staff)</option>
+                {nurses.map(nurse => <option key={nurse.id} value={nurse.id}>{nurse.label}</option>)}
+              </select>
+            </label>
+            <label className="grid min-w-0 gap-1 text-sm font-semibold">Monitoring remarks (optional)
+              <textarea name="monitoringRemarks" maxLength={1000} rows={2} className="w-full min-w-0 rounded-lg border px-3 py-2 font-normal" />
             </label>
             <div className="flex flex-wrap justify-end gap-2 border-t pt-3">
               <Button type="button" variant="outline" disabled={pending} onClick={close}>Cancel</Button>

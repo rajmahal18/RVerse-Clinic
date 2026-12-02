@@ -1,5 +1,6 @@
 import Link from "@/components/navigation/app-link";
 import { serviceCancellation } from "@/lib/service-state";
+import { itemApprovalStockError, itemApprovalStockWarning } from "@/lib/item-approval";
 import { Clock3, History, PackageCheck } from "lucide-react";
 import { AppShell } from "@/components/layout/app-shell";
 import { PageHeader } from "@/components/layout/page-header";
@@ -51,6 +52,8 @@ export default async function ItemRequestsPage({
     id: request.id,
     itemName: request.itemName,
     quantity: request.quantity,
+    approvalBlockedReason: request.status === "REQUESTED" && request.inventoryItemId ? itemApprovalStockError(request.inventoryItem, request.quantity) ?? undefined : undefined,
+    approvalWarning: request.status === "REQUESTED" ? itemApprovalStockWarning(request.inventoryItem) ?? undefined : undefined,
     status: request.status,
     blockedReason: !["REQUESTED", "APPROVED", "RELEASED"].includes(request.status) ? undefined : request.visit && ["CANCELLED", "COMPLETED"].includes(request.visit.status) ? "Visit is closed. Ask an admin to review this request." : request.visit?.requests.some((service) => service.type === "MEDICINES" && serviceCancellation(service)) ? "Provision of Medicine was cancelled for this visit." : undefined,
     patientName: request.visit ? `${request.visit.patient.lastName}, ${request.visit.patient.firstName}` : "Internal inventory request",
