@@ -35,9 +35,12 @@ export function ReportViewRetention({ storageKey }: { storageKey: string }) {
     };
     const first = requestAnimationFrame(() => {
       frame = requestAnimationFrame(() => {
-        if (saved > 0) window.scrollTo({ top: saved, behavior: "instant" });
-        observed = window.scrollY;
+        // A scroll during startup takes precedence over the saved position.
+        if (window.scrollY === observed && saved > 0) {
+          window.scrollTo({ top: saved, behavior: "instant" });
+        }
         restoring = false;
+        save();
       });
     });
     window.addEventListener("scroll", onScroll, { passive: true });
