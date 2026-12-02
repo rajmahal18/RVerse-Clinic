@@ -1128,9 +1128,13 @@ async function interactionChecks(browser, css, reportData) {
         window.scrollTo(0, 450);
         return window.scrollY;
       });
+      assert.ok(scrollY > 0);
       await page.waitForFunction(
-        (key) => Number(sessionStorage.getItem(key)) > 0,
-        `retention-fixture:${new URL(reportUrl).pathname + new URL(reportUrl).search}:scroll`,
+        ({ key, expected }) => Number(sessionStorage.getItem(key)) === expected,
+        {
+          key: `retention-fixture:${new URL(reportUrl).pathname + new URL(reportUrl).search}:scroll`,
+          expected: scrollY,
+        },
       );
       await page.goto("http://clinic.test/patients/p0");
       await page.goBack();

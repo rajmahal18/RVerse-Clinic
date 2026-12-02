@@ -678,6 +678,7 @@ export async function PatientProfile({
                                   name="intakeReady"
                                   value="true"
                                   variant="outline"
+                                  className="h-auto min-h-10 max-w-full whitespace-normal"
                                 >
                                   Ready for doctor / Notify doctor
                                 </Button>
