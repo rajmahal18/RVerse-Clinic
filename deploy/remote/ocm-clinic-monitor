@@ -1,0 +1,23 @@
+#!/usr/bin/python3
+"""Read-only release monitor. Deliberately has no cutover entry point."""
+import sys
+
+from ocm_clinic_authorize import TAG, github
+
+
+def monitor(get=github):
+    releases = get("/releases?per_page=30")
+    eligible = [r for r in releases if r.get("draft") is False and r.get("prerelease") is False
+                and r.get("published_at") and TAG.fullmatch(r.get("tag_name", ""))]
+    if eligible:
+        latest = max(eligible, key=lambda r: r["published_at"])
+        print(f"Monitoring only: published production tag {latest['tag_name']}; supervised approval required")
+    else:
+        print("Monitoring only: no published production tag found")
+
+
+if __name__ == "__main__":
+    try:
+        monitor()
+    except (OSError, ValueError, TypeError, KeyError):
+        sys.exit("Monitoring failed to read GitHub release metadata")

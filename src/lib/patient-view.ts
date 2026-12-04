@@ -1,4 +1,4 @@
-import { vaccineHistoryEntries, type VaccineHistoryEntry } from "@/lib/patient-medical-info";
+import { readPreviousMedicalDetails, vaccineHistoryEntries, type PreviousMedicalDetails, type VaccineHistoryEntry } from "@/lib/patient-medical-info";
 import { serviceCancellation, closedWithoutService, closedWithoutServiceLabel, activeServiceWhere, type ServiceCancellation } from "@/lib/service-state";
 import { requestTypeLabels, getAvailedServiceLabels } from "@/lib/clinic-services";
 export { getAvailedServiceLabels } from "@/lib/clinic-services";
@@ -102,6 +102,7 @@ export type PatientTableRow = {
   allergy: string;
   maintenance: string;
   additionalMedicalInformation: string;
+  previousMedicalDetails: PreviousMedicalDetails;
   request: string;
   status: string;
   statusCode: VisitStatus | "NO_VISIT" | "CLOSED_NO_SERVICE";
@@ -178,6 +179,7 @@ export type PatientVisitWorkflow = {
   progressNotesDoneAt: string | null;
   treatmentDoneAt: string | null;
   nurseOnDuty: string;
+  customerType: string | null;
   requests: { id: string; type: RequestType; label: string; cancellation?: ServiceCancellation | null }[];
   medicines: {
     batchLabel?: string;
@@ -571,6 +573,7 @@ function toPatientTableRow(patient: PatientWithVisits): PatientTableRow {
     allergy: patient.allergy ?? "Not provided",
     maintenance: patient.maintenance ?? "Not provided",
     additionalMedicalInformation: patient.additionalMedicalInformation ?? "Not provided",
+    previousMedicalDetails: readPreviousMedicalDetails(patient.previousMedicalDetails),
     request,
     status: latestVisit ? closedWithoutService(latestVisit) ? closedWithoutServiceLabel : visitStatusLabels[latestVisit.status] : "No visit yet",
     statusCode: latestVisit && closedWithoutService(latestVisit) ? "CLOSED_NO_SERVICE" : latestVisit?.status ?? "NO_VISIT",
@@ -702,6 +705,7 @@ function toVisitWorkflow(
     progressNotesDoneAt: visit.progressNotesDoneAt?.toISOString() ?? null,
     treatmentDoneAt: visit.treatmentDoneAt?.toISOString() ?? null,
     nurseOnDuty: visit.nurseOnDuty ?? "",
+    customerType: visit.customerType,
     requests: visit.requests.map((request) => ({
       id: request.id,
       type: request.type,

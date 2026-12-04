@@ -1,0 +1,15 @@
+[Unit]
+Description=Read-only OCM Clinic GitHub release monitor
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+DynamicUser=true
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+UMask=0077
+ExecStart=/usr/bin/python3 -E -s /usr/local/libexec/ocm-clinic/ocm-clinic-monitor
+TimeoutStartSec=30s

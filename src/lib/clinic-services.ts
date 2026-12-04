@@ -13,6 +13,7 @@ export const requestTypeLabels: Record<RequestType, string> = {
   MEDICAL_ALLOWANCE: "Medical Allowance",
   REFERRAL: "Referral",
   FIRST_AID_KIT: "Provision of First Aid Kit",
+  BLOOD_WITHDRAWAL_AUTHORIZATION: "Authorization to withdraw blood",
 };
 
 type AvailedVisitSource = {
@@ -50,6 +51,7 @@ export function getAvailedServiceLabels(visit: AvailedVisitSource) {
     RequestType.MEDICAL_ALLOWANCE,
     RequestType.EMERGENCY,
     RequestType.FIRST_AID_KIT,
+    RequestType.BLOOD_WITHDRAWAL_AUTHORIZATION,
     RequestType.BP_CHECKING,
     RequestType.RBS_CHECKING,
   ]) {

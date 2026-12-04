@@ -164,6 +164,7 @@ async function main() {
         respondentAge: 20,
         respondentSex: "Male",
         customerType: "Employee",
+        clientType: "Government",
         agencyName: "doh",
       }),
     }),
@@ -174,7 +175,7 @@ async function main() {
       patient: {
         firstName: "Sample",
         lastName: "b",
-        patientNumber: "b",
+        patientNumber: "P-TEST-CODE-ONLY",
         gender: "MALE",
         agency: null,
       },
@@ -278,12 +279,35 @@ async function main() {
   ], [], "2026-10");
   assert.deepEqual(row(withExcluded, "accomplishment", "requested", "RBS Checking").cells,
     ["RBS Checking", 16, 5, 11, 1, 17]);
+  for (const report of [rbsReport, withExcluded, reportData]) {
+    assert.deepEqual(section(report, "satisfaction", "survey-gender"), {
+      ...section(report, "accomplishment", "requested"),
+      id: "survey-gender",
+      csvBreakdown: "people",
+    });
+  }
   const genderCsv = lib.reportCsv("Accomplishment", rbsReport.label, rbsReport.accomplishment);
   assert.ok(genderCsv.includes("Male (visits)"));
   assert.equal(section(rbsReport, "accomplishment", "requested").columns.at(-1), "Completed visits");
   assert.ok(genderCsv.includes('"Completed visits"'));
   assert.equal(row(withExcluded, "accomplishment", "requested", "RBS Checking").details.length, 17);
   assert.equal(row(withExcluded, "accomplishment", "requested", "RBS Checking").details.at(-1).value, "Other / unspecified");
+  const partiallyCancelled = lib.buildMonthlyReports([{
+    ...unknownVisit,
+    requests: [
+      { type: "CONSULTATION" },
+      {
+        type: "RBS_CHECKING",
+        remarks: load("src/lib/service-state.ts").cancellationRemarks({
+          reason: "Declined", by: "Nurse", userId: "nurse", at: "2026-10-07T01:10:00Z", previousRemarks: null,
+        }),
+      },
+    ],
+  }], [], "2026-10");
+  for (const [tab, id] of [["accomplishment", "requested"], ["satisfaction", "survey-gender"]]) {
+    assert.deepEqual(section(partiallyCancelled, tab, id).rows.map((item) => item.cells),
+      [["Medical Consultation", 1, 0, 0, 1, 1]]);
+  }
   for (const tab of ["accomplishment", "satisfaction"]) {
     for (const id of tab === "accomplishment" ? ["requested"] : ["survey-gender", "agencies"]) {
       assert.ok(section(reportData, tab, id).rows.every((item) =>
@@ -346,7 +370,7 @@ async function main() {
       "survey-gender",
       "Medical Consultation",
     ).cells.slice(1),
-    [4, 1, 1, 2, 5],
+    [2, 2, 1, 0, 3],
   );
   const ages = section(reportData, "satisfaction", "survey-age").rows.filter(
     (r) => r.cells[0] === "Medical Consultation",
@@ -359,6 +383,15 @@ async function main() {
     ages.reduce((n, r) => n + r.cells[2], 0),
     4,
   );
+  const satisfactionCsv = lib.reportCsv("CSM", reportData.label, reportData.satisfaction);
+  assert.ok(!satisfactionCsv.includes("P-TEST-CODE-ONLY"));
+  assert.ok(!satisfactionCsv.includes("Breakdown / details"));
+  assert.ok(!satisfactionCsv.includes("Age 34"));
+  assert.ok(satisfactionCsv.includes('"Service requested","Age range","Patient","Age","Gender","Customer type","Client type","Agency / Office"'));
+  assert.ok(satisfactionCsv.includes('"Medical Consultation","20–34","a, Sample","20","Male","Employee","Government","doh"'));
+  assert.ok(satisfactionCsv.includes('"Medical Consultation","20–34","b, Sample","34","Other / unspecified","Dependent","",""'));
+  assert.ok(satisfactionCsv.includes('"Question","Answer","Responses"'));
+  assert.ok(satisfactionCsv.includes(',"N/A","5"'));
   assert.deepEqual(
     row(reportData, "satisfaction", "customer-type", "Employee").cells.slice(1),
     [1, 2],
@@ -604,9 +637,61 @@ async function main() {
   console.log(
     "PASS: daily/weekly/yearly/all-time periods, Manila boundaries, Monday–Sunday across years, leap year, invalid dates, exclusive range ends, distinct patients, and scoped queries.",
   );
+  const completedService = visit("summary-a", "patient-a", {
+    timeIn: date("2026-10-07T16:00:00Z"),
+    patient: { ...visits[0].patient, birthDate: date("2006-10-08T00:00:00Z"), agency: "Office A" },
+    nurseOnDuty: "Nurse A",
+    customerType: "Visitor",
+    satisfactionSurvey: survey("summary-survey", { customerType: "Employee" }),
+    requests: [{ type: "CS_211_MEDICAL_CERTIFICATE" }, { type: "REGULAR_MEDICAL_CERTIFICATE" }, { type: "MEDICINES" }],
+    medicines: [{ status: "RECEIVED" }, { status: "RECEIVED" }],
+  });
+  const serviceFixtures = [
+    completedService,
+    {
+      ...completedService, id: "summary-b", nurseOnDuty: null, customerType: null,
+      satisfactionSurvey: survey("summary-legacy", { customerType: "Dependent" }),
+      requests: [{ type: "BLOOD_WITHDRAWAL_AUTHORIZATION" }, { type: "MEDICINES" }],
+      medicines: [{ status: "REQUESTED" }],
+    },
+    { ...completedService, id: "summary-c", status: "IN_PROGRESS" },
+    {
+      ...completedService, id: "summary-d", medicines: [],
+      requests: [{
+        type: "BLOOD_WITHDRAWAL_AUTHORIZATION",
+        remarks: load("src/lib/service-state.ts").cancellationRemarks({
+          reason: "Cancelled", by: "Staff", userId: "staff", at: "2026-10-07T16:05:00Z", previousRemarks: null,
+        }),
+      }],
+    },
+  ];
+  const summaryData = load("src/lib/monthly-service-summary-data.ts", {
+    "@/lib/prisma": { prisma: { visit: { findMany: async ({ where }) => {
+      assert.deepEqual(where, {
+        patient: { clinicId: "clinic-a", deletedAt: null }, deletedAt: null, status: "COMPLETED",
+        timeIn: { gte: monthlyRange.start, lt: monthlyRange.end },
+      });
+      return serviceFixtures;
+    } } } },
+  });
+  const serviceSummary = await summaryData.getMonthlyServiceSummary("clinic-a", "2026-10");
+  assert.deepEqual(serviceSummary.totals, [0, 1, 1, 0, 0, 0, 1, 0]);
+  const serviceRow = (sectionId, label) => serviceSummary.sections
+    .find(({ id }) => id === sectionId).rows.find((row) => row.label === label).counts;
+  assert.deepEqual(serviceRow("nurse", "Nurse A"), [0, 1, 1, 0, 0, 0, 0, 0]);
+  assert.equal(serviceRow("nurse", "Not assigned")[6], 1);
+  assert.equal(serviceRow("customer", "Visitor")[1], 1);
+  assert.equal(serviceRow("customer", "Dependent")[6], 1);
+  assert.deepEqual(serviceRow("gender", "Female"), serviceSummary.totals);
+  assert.deepEqual(serviceRow("age", "20–34"), serviceSummary.totals);
+  assert.deepEqual(serviceRow("office", "Visitor / Dependent / Did not specify"), serviceSummary.totals);
+  for (const { rows } of serviceSummary.sections) {
+    assert.deepEqual(serviceSummary.totals.map((_, column) => rows.reduce((sum, row) => sum + row.counts[column], 0)), serviceSummary.totals);
+  }
+  mocks["@/lib/monthly-service-summary-data"] = summaryData;
   const Page = load("src/app/reports/monthly/page.tsx").default;
   const rendered = {};
-  for (const tab of ["accomplishment", "satisfaction"]) {
+  for (const tab of ["summary", "accomplishment", "satisfaction"]) {
     rendered[tab] = renderToStaticMarkup(
       await Page({ searchParams: Promise.resolve({ month: "2026-10", tab }) }),
     );
@@ -657,7 +742,7 @@ async function main() {
   role = "ADMIN";
   await surveyActionChecks();
   if (process.argv.includes("--browser"))
-    await browserChecks(rendered, reportData);
+    await browserChecks(rendered, reportData, serviceSummary);
   console.log(
     "PASS: Manila month boundaries, distinct vs repeat patients, service delivery evidence, turnaround exclusions, threshold flags, top complaints, all survey/age/customer/agency breakdowns, tenant-scoped queries, role guards, and safe CSV.",
   );
@@ -806,7 +891,7 @@ async function surveyActionChecks() {
   );
 }
 
-async function browserChecks(rendered, reportData) {
+async function browserChecks(rendered, reportData, serviceSummary) {
   const { chromium } = require("playwright-core");
   const browser = await chromium.launch({
     executablePath:
@@ -815,7 +900,7 @@ async function browserChecks(rendered, reportData) {
     headless: true,
   });
   try {
-    const css = fs
+    const css = process.env.CLINIC_LAYOUT_CSS ? fs.readFileSync(process.env.CLINIC_LAYOUT_CSS, "utf8") : fs
       .readdirSync(".next/static/css")
       .filter((name) => name.endsWith(".css"))
       .map((name) =>
@@ -856,15 +941,15 @@ async function browserChecks(rendered, reportData) {
     const pdf = await page.pdf({ format: "A4", printBackground: true });
     assert.ok(pdf.length > 5000);
     console.log(
-      "PASS: both monthly report tabs at 320/375/768/1280px, print tables and response breakdowns, and PDF generation.",
+      "PASS: all monthly report tabs at 320/375/768/1280px, print tables and response breakdowns, and PDF generation.",
     );
-    await interactionChecks(browser, css, reportData);
+    await interactionChecks(browser, css, reportData, serviceSummary);
   } finally {
     await browser.close();
   }
 }
 
-async function interactionChecks(browser, css, reportData) {
+async function interactionChecks(browser, css, reportData, serviceSummary) {
   const os = require("node:os");
   const webpack = require("next/dist/compiled/webpack/webpack");
   webpack.init();
@@ -907,10 +992,14 @@ async function interactionChecks(browser, css, reportData) {
       const {ReportExport}=require(${JSON.stringify(path.join(workspace, "src/components/reports/report-export.tsx"))});
       const {AccomplishmentFilters}=require(${JSON.stringify(path.join(workspace, "src/components/reports/accomplishment-filters.tsx"))});
       const {ReportViewRetention}=require(${JSON.stringify(path.join(workspace, "src/components/reports/report-view-retention.tsx"))});
+      const {MonthlyServiceSummaryView}=require(${JSON.stringify(path.join(workspace, "src/components/reports/monthly-service-summary.tsx"))});
       const section=${JSON.stringify(fixture)};window.print=()=>{window.printedTitle=document.title};
       const retaining=location.hostname==='clinic.test';const returnTo=location.pathname+location.search;const storageKey='retention-fixture:'+returnTo;
       if(retaining)section.rows[24].details=[{label:'N/A',value:'1 response',respondents:[{label:'Respondent 25',value:'PN25',href:'/patients/p24?visitId=v24'}]}];
-      createRoot(document.getElementById('root')).render(React.createElement('div',{className:'monthly-report-screen mx-auto min-w-0 max-w-5xl p-4 pb-28'},retaining?React.createElement(ReportViewRetention,{storageKey}):null,React.createElement(AccomplishmentFilters,{period:'monthly',date:'2026-10-08',month:'2026-10',year:'2026',thresholds:{systolic:140,diastolic:90,rbs:200}}),React.createElement(ReportExport,{title:'Monthly test',month:'October 2026',sections:[section],filename:'monthly-test-2026-10'}),React.createElement(ReportTable,{section,retentionKey:retaining?storageKey+':many':undefined,returnTo:retaining?returnTo:undefined})));
+      const root=document.getElementById('root');
+      createRoot(root).render(root.hasAttribute('data-summary')
+        ? React.createElement(MonthlyServiceSummaryView,{summary:${JSON.stringify(serviceSummary)}})
+        : React.createElement('div',{className:'monthly-report-screen mx-auto min-w-0 max-w-5xl p-4 pb-28'},retaining?React.createElement(ReportViewRetention,{storageKey}):null,React.createElement(AccomplishmentFilters,{period:'monthly',date:'2026-10-08',month:'2026-10',year:'2026',thresholds:{systolic:140,diastolic:90,rbs:200}}),React.createElement(ReportExport,{title:'Monthly test',month:'October 2026',sections:[section],filename:'monthly-test-2026-10'}),React.createElement(ReportTable,{section,retentionKey:retaining?storageKey+':many':undefined,returnTo:retaining?returnTo:undefined})));
     `,
     );
     fs.writeFileSync(
@@ -952,6 +1041,15 @@ async function interactionChecks(browser, css, reportData) {
     const page = await browser.newPage();
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
+    await page.setViewportSize({ width: 320, height: 850 });
+    await page.setContent(`<!doctype html><html><head><style>${css}</style></head><body><div id="root" data-summary></div></body></html>`);
+    await page.addScriptTag({ path: path.join(tempRoot, "bundle.js") });
+    await page.getByRole("button", { name: "Customer type" }).click();
+    await page.getByLabel("Service", { exact: true }).selectOption({ label: "Authorization to withdraw blood" });
+    const mobileTable = page.getByRole("table", { name: "Customer type by service" });
+    assert.deepEqual(await mobileTable.getByRole("row", { name: "Dependent 1", exact: true }).getByRole("cell").allTextContents(), ["1"]);
+    assert.equal(await mobileTable.getByRole("row", { name: "Visitor 0", exact: true }).count(), 1);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     for (const width of [320, 375, 768, 1280]) {
       await page.emulateMedia({ media: "screen" });
       await page.setViewportSize({ width, height: 850 });

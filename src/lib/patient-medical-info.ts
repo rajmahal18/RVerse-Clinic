@@ -46,14 +46,78 @@ export function parseVaccineHistory(value: FormDataEntryValue | null) {
       };
       if (!entry.vaccine && (entry.dose || entry.date))
         throw new Error("Enter a vaccine name for each history entry.");
-      if (
-        entry.date &&
-        (!/^\d{4}-\d{2}-\d{2}$/.test(entry.date) ||
-          !Number.isFinite(Date.parse(entry.date)) ||
-          new Date(entry.date).toISOString().slice(0, 10) !== entry.date)
-      )
+      if (entry.date && !isValidDateKey(entry.date))
         throw new Error("Enter a valid vaccination date.");
       return entry;
     })
     .filter((entry) => entry.vaccine);
+}
+
+export const previousMedicalDetailSections = [
+  {
+    title: "Previous consultation",
+    fields: [
+      { name: "previousPhysician", label: "Previous physician", kind: "text" },
+      { name: "previousClinic", label: "Clinic / Facility", kind: "text" },
+      { name: "previousVisitDate", label: "Date of previous visit", kind: "date" },
+      { name: "previousVisitReason", label: "Reason for previous visit", kind: "text" },
+    ],
+  },
+  {
+    title: "Health history",
+    fields: [
+      { name: "surgeries", label: "Surgeries", kind: "text" },
+      { name: "smoking", label: "Smoking", kind: "yesNo" },
+      { name: "exercise", label: "Exercise", kind: "yesNo" },
+      { name: "familyHistory", label: "Family history", kind: "text" },
+    ],
+  },
+] as const;
+
+const previousMedicalDetailFields = previousMedicalDetailSections.flatMap<
+  (typeof previousMedicalDetailSections)[number]["fields"][number]
+>(
+  (section) => section.fields,
+);
+
+export type PreviousMedicalDetails = Partial<
+  Record<(typeof previousMedicalDetailFields)[number]["name"], string>
+>;
+
+export function readPreviousMedicalDetails(value: unknown): PreviousMedicalDetails {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const record = value as Record<string, unknown>;
+  const details: PreviousMedicalDetails = {};
+  for (const { name } of previousMedicalDetailFields) {
+    const field = record[name];
+    if (typeof field === "string" && field) details[name] = field;
+  }
+  return details;
+}
+
+export function parsePreviousMedicalDetails(formData: FormData, existing?: unknown) {
+  const details = readPreviousMedicalDetails(existing);
+  for (const { name, label, kind } of previousMedicalDetailFields) {
+    if (!formData.has(name)) continue;
+    const input = formData.get(name);
+    if (typeof input !== "string") throw new Error(`Invalid value for ${label}.`);
+    const value = input.trim();
+    if (!value) {
+      delete details[name];
+      continue;
+    }
+    if (value.length > 500) throw new Error(`${label} must be 500 characters or fewer.`);
+    if (kind === "yesNo" && value !== "Yes" && value !== "No")
+      throw new Error(`Select Yes, No, or Unknown for ${label}.`);
+    if (kind === "date" && !isValidDateKey(value))
+      throw new Error("Enter a valid previous visit date.");
+    details[name] = value;
+  }
+  return details;
+}
+
+function isValidDateKey(value: string) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+    Number.isFinite(Date.parse(value)) &&
+    new Date(value).toISOString().slice(0, 10) === value;
 }

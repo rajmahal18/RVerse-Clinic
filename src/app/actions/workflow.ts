@@ -8,7 +8,8 @@ import { manageRecordAction } from "@/app/actions/record-management";
 import { cancelVisitService, requireActiveMedicineVisit, requireActiveServiceVisit, getLockedMedicineRequest } from "@/lib/visit-cancellation";
 import { requireAvailableServices, requireServiceForVisit } from "@/lib/service-settings";
 import { getAvailedServiceLabels } from "@/lib/clinic-services";
-import { parseVaccineHistory } from "@/lib/patient-medical-info";
+import { parsePreviousMedicalDetails, parseVaccineHistory, readPreviousMedicalDetails } from "@/lib/patient-medical-info";
+import { parseVisitCustomerType } from "@/lib/visit-customer-type";
 
 import {
   InventoryCategory,
@@ -450,6 +451,7 @@ export async function createPatientAction(formData: FormData) {
           primaryContact: optionalString(formData, "primaryContact"),
           primaryContactNo: optionalString(formData, "primaryContactNo"),
           medicalHistory: optionalString(formData, "medicalHistory"),
+          previousMedicalDetails: parsePreviousMedicalDetails(formData),
           vaccineHistory: optionalString(formData, "vaccineHistory"),
           ...(formData.has("vaccineHistoryEntries") ? { vaccineHistoryEntries: parseVaccineHistory(formData.get("vaccineHistoryEntries")) } : {}),
           allergy: optionalString(formData, "allergy"),
@@ -487,9 +489,9 @@ export async function updatePatientAction(formData: FormData) {
     "Patient Records",
     "Update patient",
     async () => {
-      await requireRole([UserRole.ADMIN]);
+      const user = await requireRole([UserRole.ADMIN]);
       const currentPatient = await prisma.patient.findUnique({
-        where: { id: patientId },
+        where: { id: patientId, clinicId: user.clinicId },
       });
 
       if (!currentPatient) {
@@ -498,6 +500,7 @@ export async function updatePatientAction(formData: FormData) {
 
       const nextBirthDate = parseDate(requiredString(formData, "birthDate"));
       const measurements = parseMeasurements(formData);
+      const previousMedicalDetails = parsePreviousMedicalDetails(formData, currentPatient.previousMedicalDetails);
       const nextValues = {
         lastName: requiredString(formData, "lastName"),
         firstName: requiredString(formData, "firstName"),
@@ -512,6 +515,7 @@ export async function updatePatientAction(formData: FormData) {
         primaryContact: optionalString(formData, "primaryContact"),
         primaryContactNo: optionalString(formData, "primaryContactNo"),
         medicalHistory: optionalString(formData, "medicalHistory"),
+        previousMedicalDetails: JSON.stringify(readPreviousMedicalDetails(previousMedicalDetails)),
         vaccineHistory: optionalString(formData, "vaccineHistory"),
           vaccineHistoryEntries: JSON.stringify(formData.has("vaccineHistoryEntries") ? parseVaccineHistory(formData.get("vaccineHistoryEntries")) : currentPatient.vaccineHistoryEntries),
         allergy: optionalString(formData, "allergy"),
@@ -537,6 +541,7 @@ export async function updatePatientAction(formData: FormData) {
         primaryContact: currentPatient.primaryContact,
         primaryContactNo: currentPatient.primaryContactNo,
         medicalHistory: currentPatient.medicalHistory,
+        previousMedicalDetails: JSON.stringify(readPreviousMedicalDetails(currentPatient.previousMedicalDetails)),
         vaccineHistory: currentPatient.vaccineHistory,
         vaccineHistoryEntries: JSON.stringify(currentPatient.vaccineHistoryEntries),
         allergy: currentPatient.allergy,
@@ -565,6 +570,7 @@ export async function updatePatientAction(formData: FormData) {
           primaryContact: nextValues.primaryContact,
           primaryContactNo: nextValues.primaryContactNo,
           medicalHistory: nextValues.medicalHistory,
+          previousMedicalDetails,
           vaccineHistory: nextValues.vaccineHistory,
           ...(formData.has("vaccineHistoryEntries") ? { vaccineHistoryEntries: parseVaccineHistory(formData.get("vaccineHistoryEntries")) } : {}),
           allergy: nextValues.allergy,
@@ -655,6 +661,7 @@ export async function createVisitAction(formData: FormData) {
           patientId,
           timeIn: new Date(),
           status: VisitStatus.QUEUED,
+          customerType: parseVisitCustomerType(formData.get("visitCustomerType")),
           nurseOnDuty: followUp ? (isAvailableFollowUpNurse(followUpDetails!.nurse) ? followUpDetails!.nurse!.name : null) : nurseOnDuty,
           referralReason: optionalString(formData,"referralReason"),
           requests: {
@@ -980,7 +987,7 @@ export async function updateVisitAction(formData: FormData): Promise<void> {
         metadata: {
           status,
           changes: Object.fromEntries(
-            visitFields
+            ([...visitFields, "customerType"] as const)
               .filter((field) => before[field] !== visit[field])
               .map((field) => [
                 field,
@@ -1016,6 +1023,8 @@ function buildVisitFields(
       )
     : [];
   const data: Prisma.VisitUpdateInput = {};
+  if (formData.has("visitCustomerType"))
+    data.customerType = parseVisitCustomerType(formData.get("visitCustomerType"));
   for (const field of visitFields) {
     if (!formData.has(field)) continue;
     const value = optionalString(formData, field);
@@ -2738,7 +2747,7 @@ export async function correctCompletedVisitAction(formData: FormData) {
             },
           });
           const changes: Record<string, unknown> = {};
-          for (const field of [...visitFields, "nurseOnDuty"] as const)
+          for (const field of [...visitFields, "nurseOnDuty", "customerType"] as const)
             if (before[field] !== after[field])
               changes[field] = { before: before[field], after: after[field] };
           const previousServices = await tx.visitRequest.findMany({

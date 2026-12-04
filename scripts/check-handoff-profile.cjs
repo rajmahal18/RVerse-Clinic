@@ -44,6 +44,7 @@ const patient = {
   lastName: "Patient",
   gender: "Female",
   age: 36,
+  previousMedicalDetails: {},
   visitHistory: [visit, old],
   latestVisit: visit,
 };

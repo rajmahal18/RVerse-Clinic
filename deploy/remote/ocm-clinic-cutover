@@ -1,0 +1,99 @@
+#!/usr/bin/python3
+"""Root-owned entry point. No argument or file grants a worker cutover."""
+import os
+import signal
+import stat
+import sys
+import tarfile
+from pathlib import Path
+from ocm_clinic_authorize import (
+    Blocked, hex_id, manifest, read_json, release, require, trusted,
+)
+from ocm_clinic_deployment import Deployment, Interrupted
+from ocm_clinic_host import ETC, LOCK, STATE, Host
+from ocm_clinic_automatic import run_automatic
+
+
+def interrupted(signum, frame):
+    raise Interrupted("Deployment interrupted; inspect the transaction journal")
+
+
+def ensure_legacy_retired(root=Path("/")):
+    # lexists also catches dangling symlinks and systemd masks.
+    paths = [
+        "etc/ocm-clinic/auto-deploy.enabled",
+        "usr/local/sbin/ocm-clinic-cutover",
+        "usr/local/libexec/ocm-clinic-authorize.py",
+        "etc/polkit-1/rules.d/49-ocm-clinic-cutover.rules",
+    ]
+    for directory in ("etc/systemd/system", "run/systemd/system",
+                      "usr/local/lib/systemd/system", "usr/lib/systemd/system", "lib/systemd/system"):
+        paths.extend(f"{directory}/{name}" for name in (
+            "ocm-clinic-cutover@.service", "ocm-clinic-cutover@.service.d",
+            "ocm-clinic-deploy.service.d/override.conf",
+            *(f"ocm-clinic-cutover@{port}.service{suffix}"
+              for port in range(3000, 3010) for suffix in ("", ".d")),
+        ))
+    require(not any(os.path.lexists(root / path) for path in paths),
+            "Legacy cutover files or auto-enable marker remain; supervised deployment blocked")
+
+
+def main():
+    import fcntl
+
+    require(os.geteuid() == 0 and len(sys.argv) == 2, "Root supervision required")
+    action = sys.argv[1]
+    require(hex_id(action) or action in {"adopt", "automatic", "recover", "rollback", "prune"},
+            "Invalid supervised operation")
+    ensure_legacy_retired()
+    trusted(LOCK.parent)
+    fd = os.open(LOCK, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW)
+    with os.fdopen(fd, "rb") as lock:
+        info = os.fstat(lock.fileno())
+        require(info.st_uid == 0 and stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+                and not info.st_mode & 0o002, "Invalid shared operations lock")
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Blocked("Shared operations lock is busy") from None
+        h = Host(automatic=action == "automatic")
+        deployment = Deployment(h, h.config["retention_seconds"])
+        if action == "adopt":
+            require(not (STATE / "production.json").exists() and h.pending() is None,
+                    "Production state already exists")
+            value = release(read_json(trusted(ETC / "bootstrap.json", private=True)))
+            # The legacy files are retained for reversal, never consumed as authority.
+            from ocm_clinic_host import HOSTNAME, UPSTREAM, nginx_include
+            require(trusted(UPSTREAM).read_bytes() == nginx_include(value["sha"], value["port"]),
+                    "Bootstrap and managed upstream disagree")
+            h.verify_candidate(value)
+            require(h.http(f"https://{HOSTNAME}/api/health/ready", tls=True) == [value["sha"]],
+                    "Bootstrap HTTPS identity mismatch")
+            h.write_production({"version": 1, "current": value, "previous": None, "retired": []})
+            print("Adopted verified production state")
+        elif action == "recover":
+            print("Recovered transaction" if deployment.recover() else "No pending transaction")
+        elif action == "rollback":
+            deployment.rollback()
+            print("Previous release restored and verified")
+        elif action == "prune":
+            print(f"Expired releases removed: {deployment.prune()}")
+        elif action == "automatic":
+            run_automatic(h, deployment)
+        else:
+            approval = manifest(read_json(trusted(ETC / "approvals" / (action + ".json"), private=True)))
+            require(approval["sha"] == action, "Approval filename and source SHA disagree")
+            print("Deployment committed" if deployment.deploy(approval) else "Already deployed")
+
+
+if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, interrupted)
+    signal.signal(signal.SIGINT, interrupted)
+    try:
+        main()
+    except (Blocked, Interrupted) as error:
+        sys.exit(str(error))
+    except tarfile.TarError:
+        sys.exit("Isolated builder export is invalid")
+    except (OSError, ValueError, KeyError, TypeError, IndexError):
+        sys.exit("Deployment could not complete; inspect trusted inputs and pending transaction")

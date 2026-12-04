@@ -25,7 +25,7 @@ export default async function EditPatientPage({
 
   const patient = await getPatientProfile(id);
 
-  if (!patient) {
+  if (!patient || patient.clinicId !== currentUser.clinicId) {
     notFound();
   }
   const offices = await getAgencyOffices(currentUser.clinicId);
@@ -46,6 +46,7 @@ export default async function EditPatientPage({
               ? ""
               : patient.primaryContactNo,
           medicalHistory: patient.medicalHistory === "Not provided" ? "" : patient.medicalHistory,
+          previousMedicalDetails: patient.previousMedicalDetails,
           vaccineHistoryEntries: patient.vaccineHistoryEntries,
           vaccineHistory: patient.vaccineHistory === "Not provided" ? "" : patient.vaccineHistory,
           allergy: patient.allergy === "Not provided" ? "" : patient.allergy,

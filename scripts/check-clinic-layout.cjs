@@ -28,6 +28,10 @@ function load(filename) {
       const base = path.join("src", name.slice(2));
       return load(fs.existsSync(`${base}.tsx`) ? `${base}.tsx` : `${base}.ts`);
     }
+    if (name.startsWith(".")) {
+      const base = path.join(path.dirname(filename), name);
+      return load(fs.existsSync(`${base}.tsx`) ? `${base}.tsx` : `${base}.ts`);
+    }
     return require(name);
   }, module, module.exports);
   cache.set(filename, module.exports);
@@ -57,6 +61,22 @@ async function main() {
     };
     const Login = load("src/app/login/page.tsx").default;
     const Shell = load("src/components/layout/app-shell-client.tsx").AppShellClient;
+    const { PatientForm } = load("src/components/patients/patient-form.tsx");
+    const { parsePreviousMedicalDetails } = load("src/lib/patient-medical-info.ts");
+    for (const width of [320, 375, 1280]) {
+      await render(React.createElement("main", { className: "p-3 md:p-8" },
+        React.createElement(PatientForm, { action: async () => {}, submitLabel: "Create Patient" })), width);
+      await assertNoOverflow(`Registration ${width}`);
+      const consultation = page.getByRole("group", { name: /Previous consultation/ });
+      await consultation.getByLabel("Previous physician").fill("Dr. Sample");
+      await consultation.getByLabel("Date of previous visit").fill("2025-10-13");
+      await page.getByLabel("Exercise").selectOption("No");
+      const entries = await page.locator("form").evaluate((form) => Array.from(new FormData(form)));
+      const registration = new FormData();
+      for (const [name, value] of entries) registration.append(name, value);
+      assert.deepEqual(parsePreviousMedicalDetails(registration),
+        { previousPhysician: "Dr. Sample", previousVisitDate: "2025-10-13", exercise: "No" });
+    }
     const assertSingleLineRegion = async () => {
       const regions = await page.locator("[data-clinic-region]").evaluateAll((elements) => elements
         .filter((element) => { const rect = element.getBoundingClientRect(); return rect.width && rect.x >= 0; })
@@ -166,6 +186,24 @@ async function main() {
       await render(React.createElement("main", { className: "clinic-print-screen" }, React.createElement(Form, { form, data })), 1280);
       assert.ok(await page.locator(".clinic-form-page").count(), `Existing form failed to render: ${form}`);
     }
+    const employeeData = {
+      ...data,
+      latestVisit: { date: "12/01/2026", reason: "Current clinic complaint", medicines: [] },
+      patient: {
+        ...data.patient,
+        previousMedicalDetails: {
+          previousPhysician: "Dr. Sample", previousClinic: "Sample Clinic",
+          previousVisitDate: "2025-10-13", previousVisitReason: "Consultation",
+          surgeries: "None", exercise: "No", familyHistory: "Grandparent with diabetes",
+        },
+      },
+    };
+    await render(React.createElement("main", { className: "clinic-print-screen" }, React.createElement(Form, { form: "employee-information", data: employeeData })), 1280);
+    const additionalInfo = await page.locator(".employee-additional-box").textContent();
+    for (const value of Object.values(employeeData.patient.previousMedicalDetails)) assert.ok(additionalInfo.includes(value));
+    assert.ok(!additionalInfo.includes("Current clinic complaint"));
+    assert.ok(!additionalInfo.includes("12/01/2026"));
+    assert.match(additionalInfo, /Smoking:\s*Exercise: No/);
     data.selectedVisit = {
       shortDate: "11/20/2026", timeIn: "09:00 AM", timeOut: "09:30 AM",
       chiefComplaint: "Cough and fever", nurseNotes: "Patient alert and ambulatory.\nReports cough for two days. Vital signs recorded; referred for consultation.",

@@ -20,12 +20,14 @@ function reportSelect() {
     bloodPressure: true,
     rbs: true,
     chiefComplaint: true,
+    customerType: true,
     patient: {
       select: {
         firstName: true,
         lastName: true,
         patientNumber: true,
         gender: true,
+        birthDate: true,
         agency: true,
       },
     },
@@ -40,6 +42,7 @@ function reportSelect() {
         surveyDate: true,
         createdAt: true,
         customerType: true,
+        clientType: true,
         agencyName: true,
         respondentSex: true,
         respondentAge: true,

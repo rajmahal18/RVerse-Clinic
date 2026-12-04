@@ -3,15 +3,16 @@ import {
   getAvailedServiceLabels,
   requestTypeLabels,
 } from "@/lib/clinic-services";
-import { formatDateTime, formatDisplayDate, formatTime, getMonthRange } from "@/lib/date-time";
+import { calculateAgeInAppTimeZone, formatDateTime, formatDisplayDate, formatTime, getMonthRange } from "@/lib/date-time";
 import { ccQuestions, sqdQuestions, scale } from "@/lib/survey-questions";
-import { closedWithoutService } from "@/lib/service-state";
+import { activeServices, closedWithoutService } from "@/lib/service-state";
 
 export type ReportSurvey = {
   id: string;
   surveyDate: Date | null;
   createdAt: Date;
   customerType: string | null;
+  clientType?: string | null;
   agencyName: string | null;
   respondentSex: string | null;
   respondentAge: number | null;
@@ -38,12 +39,14 @@ export type ReportVisit = {
   bloodPressure: string | null;
   rbs: string | null;
   chiefComplaint: string | null;
+  customerType?: string | null;
   patient: {
     firstName: string;
     lastName: string;
     patientNumber: string;
     gender: string;
     agency: string | null;
+    birthDate?: Date;
   };
   requests: { type: RequestType; remarks?: string | null }[];
   medicines: { status: string }[];
@@ -56,6 +59,13 @@ export type ReportDetail = {
   label: string;
   value: string;
   href?: string;
+  csvDemographics?: {
+    age: number | null;
+    gender: string;
+    customerType: string | null;
+    clientType: string | null;
+    agency: string | null;
+  };
   respondents?: {
     label: string;
     value: string;
@@ -75,6 +85,7 @@ export type ReportSection = {
   description: string;
   columns: string[];
   rows: ReportRow[];
+  csvBreakdown?: "people" | "age" | "answers";
 };
 export type ReportThresholds = {
   systolic: number;
@@ -132,6 +143,21 @@ function patientDetail(v: ReportVisit, extra = ""): ReportDetail {
     href: `/patients/${encodeURIComponent(v.patientId)}?visitId=${encodeURIComponent(v.id)}&tab=history`,
   };
 }
+function demographicDetail(v: ReportVisit, survey: boolean, extra = ""): ReportDetail {
+  const response = survey ? v.satisfactionSurvey : null;
+  return {
+    ...patientDetail(v, extra),
+    csvDemographics: {
+      age: survey
+        ? response?.respondentAge ?? null
+        : v.patient.birthDate ? calculateAgeInAppTimeZone(v.patient.birthDate, v.timeIn) : null,
+      gender: sex(survey ? response?.respondentSex ?? null : v.patient.gender),
+      customerType: survey ? response?.customerType ?? null : v.customerType ?? null,
+      clientType: response?.clientType ?? null,
+      agency: survey ? response?.agencyName ?? null : v.patient.agency,
+    },
+  };
+}
 function distinct(visits: ReportVisit[]) {
   const latest = new Map<string, ReportVisit>();
   for (const visit of [...visits].sort(
@@ -140,7 +166,7 @@ function distinct(visits: ReportVisit[]) {
     latest.set(visit.patientId, visit);
   return [...latest.values()];
 }
-function sex(value: string | null) {
+export function sex(value: string | null) {
   const normalized = keyOf(value ?? "");
   return normalized === "female"
     ? "Female"
@@ -153,8 +179,8 @@ function counts(values: string[], labels: string[]) {
     (label) => values.filter((value) => value === label).length,
   );
 }
-const sexLabels = ["Female", "Male", "Other / unspecified"];
-const ageLabels = [
+export const sexLabels = ["Female", "Male", "Other / unspecified"];
+export const ageLabels = [
   "19 or lower",
   "20–34",
   "35–49",
@@ -162,7 +188,7 @@ const ageLabels = [
   "65 or higher",
   "Did not specify",
 ];
-function ageGroup(age: number | null) {
+export function ageGroup(age: number | null) {
   if (age === null || !Number.isInteger(age) || age < 0 || age > 130)
     return ageLabels[5];
   return age <= 19
@@ -228,7 +254,7 @@ function genderRows(
         group.visits.length,
       ],
       details: contributions.map((v) => ({
-        ...patientDetail(v),
+        ...demographicDetail(v, survey),
         value: sex(survey ? v.satisfactionSurvey!.respondentSex : v.patient.gender),
       })),
     };
@@ -288,7 +314,11 @@ export function buildMonthlyReports(
       eligible(v) && v.satisfactionSurvey && inRange(surveyDate(v), start, end),
   );
   const completedPatients = distinct(completed).length;
-  const serviceRows = genderRows(completed, requested);
+  const serviceRows = genderRows(completed, (visit) =>
+    visit.requests.length
+      ? activeServices(visit.requests).map(({ type }) => requestTypeLabels[type])
+      : requested(visit),
+  );
   const cateredRows = grouped(completed, availed).map(([id, group]) => ({
     id,
     cells: [group.name, distinct(group.visits).length, group.visits.length],
@@ -453,7 +483,7 @@ export function buildMonthlyReports(
   const surveyServices = grouped(surveys, availed).map(([id, group]) => ({
     id,
     cells: [group.name, distinct(group.visits).length, group.visits.length],
-    details: distinct(group.visits).map((v) => patientDetail(v)),
+    details: distinct(group.visits).map((v) => demographicDetail(v, true)),
   }));
   const ageRows = grouped(surveys, requested).flatMap(([id, group]) => {
     const latest = latestSurveyPeople(group.visits);
@@ -465,8 +495,9 @@ export function buildMonthlyReports(
         id: `${id}-${index}`,
         cells: [group.name, label, people.length],
         details: people.map((v) =>
-          patientDetail(
+          demographicDetail(
             v,
+            true,
             v.satisfactionSurvey!.respondentAge === null
               ? "Did not specify"
               : `Age ${v.satisfactionSurvey!.respondentAge}`,
@@ -488,28 +519,28 @@ export function buildMonthlyReports(
     return {
       id: category,
       cells: [category, distinct(subset).length, subset.length],
-      details: distinct(subset).map((v) => patientDetail(v)),
+      details: distinct(subset).map((v) => demographicDetail(v, true)),
     };
   });
   const agency = (v: ReportVisit) => [
     tidy(v.satisfactionSurvey!.agencyName) || "Did not specify",
   ];
   const agencyRows = genderRows(surveys, agency, true);
-  const genderColumns = [
-    "Service requested",
-    "Unique patients",
-    ...sexLabels.map((label) => `${label} (visits)`),
-    "Completed visits",
-  ];
+  const completedServiceGender: ReportSection = {
+    id: "requested",
+    title: "Gender distribution per service requested",
+    description:
+      "Gender counts use patient records from completed visits, including repeat visits. Unique patients are counted separately.",
+    columns: [
+      "Service requested",
+      "Unique patients",
+      ...sexLabels.map((label) => `${label} (visits)`),
+      "Completed visits",
+    ],
+    rows: serviceRows,
+  };
   const accomplishment: ReportSection[] = [
-    {
-      id: "requested",
-      title: "Gender distribution per service requested",
-      description:
-        "Counts use completed visits per requested service, including repeat visits. Unique patients are counted separately. Queued and ongoing visits are excluded.",
-      columns: genderColumns,
-      rows: serviceRows,
-    },
+    completedServiceGender,
     {
       id: "catered",
       title: "Patients catered per service",
@@ -549,6 +580,7 @@ export function buildMonthlyReports(
   const satisfaction: ReportSection[] = [
     {
       id: "responses",
+      csvBreakdown: "answers",
       title: "Responses per question",
       description:
         "Survey answers for the month. Select a question, then an answer to view respondent names.",
@@ -557,26 +589,20 @@ export function buildMonthlyReports(
     },
     {
       id: "survey-services",
+      csvBreakdown: "people",
       title: "Patients catered per service",
       description: "Services received by patients who submitted a survey.",
       columns: ["Service availed", "Unique patients", "Surveys"],
       rows: surveyServices,
     },
     {
+      ...completedServiceGender,
       id: "survey-gender",
-      title: "Gender distribution per service requested",
-      description:
-        "Respondents grouped by requested service, using their latest survey for each service.",
-      columns: [
-        "Service requested",
-        "Unique patients",
-        ...sexLabels,
-        "Surveys",
-      ],
-      rows: genderRows(surveys, requested, true),
+      csvBreakdown: "people",
     },
     {
       id: "survey-age",
+      csvBreakdown: "age",
       title: "Age distribution per service requested",
       description:
         "Age groups by requested service, using each patient's latest survey. Unanswered ages appear under Did not specify.",
@@ -585,6 +611,7 @@ export function buildMonthlyReports(
     },
     {
       id: "customer-type",
+      csvBreakdown: "people",
       title: "Customer type",
       description:
         "Patients grouped as Employee, Dependent, or Other. Unanswered surveys appear under Did not specify.",
@@ -593,6 +620,7 @@ export function buildMonthlyReports(
     },
     {
       id: "agencies",
+      csvBreakdown: "people",
       title: "Patients and gender distribution per agency",
       description:
         "Patients grouped by agency. Missing agency details appear under Did not specify.",
@@ -646,6 +674,10 @@ export function reportCsv(
       section.columns,
       ...section.rows.map((row) => row.cells.map(String)),
     );
+    if (section.csvBreakdown) {
+      for (const line of satisfactionCsvBreakdown(section)) lines.push(line);
+      continue;
+    }
     for (const row of section.rows)
       if (row.details?.length) {
         lines.push(
@@ -656,4 +688,32 @@ export function reportCsv(
       }
   }
   return "\uFEFF" + lines.map((line) => line.map(cell).join(",")).join("\r\n");
+}
+
+function satisfactionCsvBreakdown(section: ReportSection): string[][] {
+  const isAge = section.csvBreakdown === "age";
+  const isAnswers = section.csvBreakdown === "answers";
+  const isCustomerType = section.id === "customer-type";
+  const isAgency = section.id === "agencies";
+  const groupColumns = isAge ? 2 : isCustomerType || isAgency ? 0 : 1;
+  const rows = section.rows.flatMap((row) => (row.details ?? []).map((detail) => {
+    const group = row.cells.slice(0, groupColumns).map(String);
+    if (isAnswers)
+      return [...group, detail.label, String(detail.respondents?.length ?? 0)];
+    const demographics = detail.csvDemographics;
+    return [
+      ...group,
+      detail.label,
+      String(demographics?.age ?? ""),
+      demographics?.gender ?? "",
+      isCustomerType ? String(row.cells[0]) : demographics?.customerType ?? "",
+      demographics?.clientType ?? "",
+      isAgency ? String(row.cells[0]) : demographics?.agency ?? "",
+    ];
+  }));
+  if (!rows.length) return [];
+  const columns = isAnswers
+    ? ["Question", "Answer", "Responses"]
+    : [...section.columns.slice(0, groupColumns), "Patient", "Age", "Gender", "Customer type", "Client type", "Agency / Office"];
+  return [[], [`${section.title} — breakdown`], columns, ...rows];
 }

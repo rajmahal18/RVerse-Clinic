@@ -61,6 +61,7 @@ function Signatory({ name, position, className = "" }: { name: string; position:
 }
 
 function EmployeeInformationForm({ data }: { data: ClinicFormData }) {
+  const details = data.patient.previousMedicalDetails;
   const vaccineRows = data.vaccinations.length ? [...data.vaccinations] : [
     {vaccine:"COVID 19",dose:"1",date:""},{vaccine:"COVID 19",dose:"2",date:""},{vaccine:"COVID 19",dose:"3",date:""},{vaccine:"COVID 19",dose:"Booster",date:""},{vaccine:"Flu",dose:"",date:""},{vaccine:"HPV",dose:"1st",date:""},{vaccine:"HPV",dose:"2nd",date:""},{vaccine:"HPV",dose:"3rd",date:""},{vaccine:"Pneumococcal",dose:"",date:""},{vaccine:"Others",dose:"",date:""}
   ];
@@ -185,14 +186,14 @@ function EmployeeInformationForm({ data }: { data: ClinicFormData }) {
           </div>
           <div className="employee-box-title">Additional Medical Info</div>
           <div className="employee-additional-box">
-            <p>Physicians Name:</p>
-            <p>Clinic Address</p>
-            <p>Date of Last Visit: {data.latestVisit?.date}</p>
-            <p>Reason for visit: {data.latestVisit?.reason}</p>
-            <p>Surgeries:</p>
-            <p>Smoking: &nbsp; [ ] Yes &nbsp;&nbsp;&nbsp;&nbsp; [ ] No</p>
-            <p>Exercise: &nbsp; [ ] Yes &nbsp;&nbsp;&nbsp;&nbsp; [ ] No</p>
-            <p>Family History:</p>
+            <p>Physician’s Name: {details?.previousPhysician}</p>
+            <p>Clinic / Facility: {details?.previousClinic}</p>
+            <p>Date of Previous Visit: {details?.previousVisitDate}</p>
+            <p>Reason for visit: {details?.previousVisitReason}</p>
+            <p>Surgeries: {details?.surgeries}</p>
+            <p>Smoking: {details?.smoking}</p>
+            <p>Exercise: {details?.exercise}</p>
+            <p>Family History: {details?.familyHistory}</p>
           </div>
         </div>
       </div>

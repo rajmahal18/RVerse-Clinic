@@ -9,6 +9,7 @@ import { correctCompletedVisitAction } from "@/app/actions/workflow";
 import { ChiefComplaintField } from "./chief-complaint-field";
 import { DiagnosisField } from "./diagnosis-field";
 import { ServiceRequestedFields } from "./service-requested-fields";
+import { VisitCustomerTypeField } from "@/components/patients/visit-customer-type-field";
 import { CsrfField } from "@/components/security/csrf-field";
 import { Button } from "@/components/ui/button";
 import { getLabFieldKeys, labForms } from "@/lib/lab-results";
@@ -183,6 +184,7 @@ export function CompletedVisitEditor({
                 label="Assigned nurse / staff"
                 value={visit.nurseOnDuty ?? ""}
               />
+              <VisitCustomerTypeField value={visit.customerType} />
               <ServiceRequestedFields lockExisting defaultReferralReason={visit.referralReason} cancelledValues={visit.requests.filter((request) => request.cancellation).map((request) => request.type)}
                 options={Object.values(RequestType).map((value) => ({
                   value,

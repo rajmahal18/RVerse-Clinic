@@ -4,6 +4,7 @@ import { AppShellClient } from "@/components/layout/app-shell-client";
 import { redirect } from "next/navigation";
 import { headers } from "next/headers";
 import { getMedicineExpirySummary } from "@/lib/patient-view";
+import { countTodaysFollowUps } from "@/lib/follow-up-monitoring";
 import { ViewRetentionProvider } from "@/components/navigation/view-retention";
 
 function getInitials(name?: string | null) {
@@ -26,15 +27,19 @@ export async function AppShell({ children }: { children: React.ReactNode }) {
   }
 
   const role: AppRole = isAppRole(user.role) ? user.role : "RECORDS";
-  const medicineExpiry = await getMedicineExpirySummary();
   const pathname = (await headers()).get("x-clinic-pathname");
   if (pathname && !canAccessPath(role, pathname)) {
     redirect(`${getRoleHome(role)}?error=You%20do%20not%20have%20access%20to%20that%20page.`);
   }
 
+  const [medicineExpiry, todayFollowUpCount] = await Promise.all([
+    getMedicineExpirySummary(),
+    canAccessPath(role, "/follow-ups") ? countTodaysFollowUps(user.clinicId) : 0,
+  ]);
+
   return (
     <ViewRetentionProvider scope={`${user.clinicId}:${user.id}`}>
-      <AppShellClient role={role} userInitials={getInitials(user.name)} medicineExpiry={medicineExpiry}>
+      <AppShellClient role={role} userInitials={getInitials(user.name)} medicineExpiry={medicineExpiry} todayFollowUpCount={todayFollowUpCount}>
         {children}
       </AppShellClient>
     </ViewRetentionProvider>

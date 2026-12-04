@@ -1,0 +1,10 @@
+[Unit]
+Description=Deploy approved OCM Clinic GitHub releases
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=5min
+Unit=ocm-clinic-supervised@automatic.service
+
+[Install]
+WantedBy=timers.target

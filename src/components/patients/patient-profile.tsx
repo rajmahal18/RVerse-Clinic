@@ -4,7 +4,8 @@ import { RecordAction } from "@/components/admin/record-action";
 import { PatientRecordManagement } from "@/components/admin/patient-record-management";
 import { getAvailedServiceLabels } from "@/lib/clinic-services";
 import { clinicServiceOptions } from "@/lib/service-settings";
-import { maintenanceLines } from "@/lib/patient-medical-info";
+import { maintenanceLines, previousMedicalDetailSections } from "@/lib/patient-medical-info";
+import { VisitCustomerTypeField } from "@/components/patients/visit-customer-type-field";
 import { PatientMedicineHistory } from "./patient-medicine-history";
 import { PatientHistorySummary } from "./patient-history-summary";
 import { CompletedVisitEditor } from "./completed-visit-editor";
@@ -376,6 +377,23 @@ export async function PatientProfile({
             </div>
           ))}
         </div>
+        {previousMedicalDetailSections.map(({ title, fields }) => {
+          const recordedFields = fields.filter(({ name }) => patient.previousMedicalDetails[name]);
+          if (!recordedFields.length) return null;
+          return (
+            <section key={title} className="border-t p-4">
+              <h4 className="mb-2 text-sm font-bold">{title}</h4>
+              <dl className="grid gap-3 sm:grid-cols-2">
+                {recordedFields.map(({ name, label }) => (
+                  <div key={name} className="min-w-0">
+                    <dt className="text-xs font-semibold text-slate-500">{label}</dt>
+                    <dd className="break-words text-sm text-slate-800">{patient.previousMedicalDetails[name]}</dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
+          );
+        })}
         {patient.vaccineHistoryEntries?.length ? <div className="border-t p-4"><h4 className="mb-2 text-sm font-bold">Vaccine History</h4><div className="divide-y">{patient.vaccineHistoryEntries.map((entry,index) => <div key={index} className="grid gap-1 py-2 text-sm sm:grid-cols-3"><span className="font-semibold">{entry.vaccine}</span><span>Dose: {entry.dose || "Not recorded"}</span><span>Date: {entry.date || "Not recorded"}</span></div>)}</div></div> : null}
       </details>
       {canEditPatient && <PatientRecordManagement patientId={patient.id} visits={patient.visitHistory} />}
@@ -600,6 +618,7 @@ export async function PatientProfile({
                                 </p>
                               ) : null}
                             </div>
+                            <VisitCustomerTypeField value={activeVisit.customerType} />
                             <ServiceRequestedFields
                               lockExisting
                               cancelledValues={activeVisit.requests.filter((request) => request.cancellation).map((request) => request.type)}

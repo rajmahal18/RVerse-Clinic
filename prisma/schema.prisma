@@ -50,6 +50,7 @@ enum RequestType {
   MEDICAL_ALLOWANCE
   REFERRAL
   FIRST_AID_KIT
+  BLOOD_WITHDRAWAL_AUTHORIZATION
 }
 
 enum InventoryCategory {
@@ -188,6 +189,7 @@ model Patient {
   allergy String?
   maintenance String?
   additionalMedicalInformation String?
+  previousMedicalDetails Json?
   createdAt   DateTime      @default(now())
   updatedAt   DateTime      @updatedAt
 
@@ -223,6 +225,7 @@ model Visit {
   deletedAt DateTime?
   status          VisitStatus @default(QUEUED)
   nurseOnDuty     String?
+  customerType    String?
   createdAt       DateTime    @default(now())
   updatedAt       DateTime    @updatedAt
 

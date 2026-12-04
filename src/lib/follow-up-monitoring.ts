@@ -89,6 +89,10 @@ export function followUpWhere(
   };
 }
 
+export function countTodaysFollowUps(clinicId: string) {
+  return prisma.followUp.count({ where: followUpWhere(clinicId, "today") });
+}
+
 export async function getFollowUpStaff(
   clinicId: string,
 ): Promise<FollowUpStaff[]> {

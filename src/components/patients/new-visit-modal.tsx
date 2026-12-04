@@ -7,6 +7,7 @@ import { CalendarPlus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { CsrfField } from "@/components/security/csrf-field";
 import { ServiceRequestedFields } from "@/components/patients/service-requested-fields";
+import { VisitCustomerTypeField } from "@/components/patients/visit-customer-type-field";
 
 type ServerFormAction = (formData: FormData) => void | Promise<void>;
 
@@ -61,6 +62,7 @@ export function NewVisitModal({
       <FormFeedback />
               <CsrfField />
               <input type="hidden" name="patientId" value={patientId} />
+              <VisitCustomerTypeField />
               <ServiceRequestedFields options={requestOptions} defaultValues={defaultRequestTypes} />
               <div className="grid gap-2 text-sm font-semibold text-slate-700">
                 Assigned staff

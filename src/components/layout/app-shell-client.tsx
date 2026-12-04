@@ -21,11 +21,13 @@ export function AppShellClient({
   role,
   userInitials,
   medicineExpiry,
+  todayFollowUpCount,
 }: {
   children: React.ReactNode;
   role: AppRole;
   userInitials: string;
   medicineExpiry: { expired: number; expiringSoon: number };
+  todayFollowUpCount: number;
 }) {
   const pathname = usePathname();
   const visibleNavItems = filterNavigationByRole(navItems, role);
@@ -72,6 +74,14 @@ export function AppShellClient({
               <span className="grid min-w-5 place-items-center rounded-full bg-rose-500 px-1.5 py-0.5 text-[11px] font-black text-white">
                 {requestCount > 99 ? "99+" : requestCount}
               </span>
+            ) : null}
+            {item.href === "/follow-ups" && todayFollowUpCount > 0 ? (
+              <>
+                <span aria-hidden="true" className="grid min-w-5 shrink-0 place-items-center rounded-full bg-rose-700 px-1.5 py-0.5 text-[11px] font-black text-white">
+                  {todayFollowUpCount > 99 ? "99+" : todayFollowUpCount}
+                </span>
+                <span className="sr-only">{todayFollowUpCount} due today</span>
+              </>
             ) : null}
           </Link>
         );

@@ -243,6 +243,7 @@ function load(file) {
           "@/lib/follow-up-monitoring",
           "@/lib/date-time",
           "@/lib/action-feedback",
+          "@/lib/visit-customer-type",
         ].includes(name)
       )
         return load("src/" + name.slice(2) + ".ts");
@@ -522,8 +523,8 @@ async function main() {
   reset();
   const staleVersion = state.followUps[0].updatedAt.toISOString();
   const returns = await Promise.all([
-    run(queue, { requestTypes: "CONSULTATION", version: staleVersion }),
-    run(queue, { requestTypes: "CONSULTATION", version: staleVersion }),
+    run(queue, { requestTypes: "CONSULTATION", version: staleVersion, visitCustomerType: "Visitor" }),
+    run(queue, { requestTypes: "CONSULTATION", version: staleVersion, visitCustomerType: "Visitor" }),
   ]);
   assert.ok(returns.every((result) => !error(result)));
   assert.equal(
@@ -531,6 +532,7 @@ async function main() {
     2,
     "Repeated queue submissions create only one return visit",
   );
+  assert.equal(state.visits[1].customerType, "Visitor");
   assert.equal(
     state.followUps[0].status,
     "SCHEDULED",

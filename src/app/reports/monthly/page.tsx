@@ -2,7 +2,7 @@
 import { FormFeedback } from "@/components/ui/form-feedback";
 import Link from "@/components/navigation/app-link";
 import { redirect } from "next/navigation";
-import { ArrowLeft, ClipboardCheck, MessageSquareText } from "lucide-react";
+import { ArrowLeft, ClipboardCheck, MessageSquareText, Table2 } from "lucide-react";
 import { AppShell } from "@/components/layout/app-shell";
 import { getCurrentUser } from "@/lib/auth";
 import {
@@ -22,6 +22,8 @@ import {
 } from "@/lib/monthly-reports";
 import { ReportTable } from "@/components/reports/report-table";
 import { ReportExport } from "@/components/reports/report-export";
+import { MonthlyServiceSummaryView } from "@/components/reports/monthly-service-summary";
+import { getMonthlyServiceSummary } from "@/lib/monthly-service-summary-data";
 
 type Params = {
   month?: string;
@@ -42,7 +44,7 @@ export default async function MonthlyReportsPage({
   if (!user) redirect("/login");
   if (!reportRoles.includes(user.role)) redirect("/reports");
   const params = await searchParams;
-  const tab = params.tab === "satisfaction" ? "satisfaction" : "accomplishment";
+  const tab = params.tab === "satisfaction" || params.tab === "summary" ? params.tab : "accomplishment";
   let range = accomplishmentRange({});
   let error = "";
   let month = reportMonth().key;
@@ -54,7 +56,7 @@ export default async function MonthlyReportsPage({
   } catch (cause) {
     error = cause instanceof Error ? cause.message : "Invalid report filters.";
   }
-  const report = error
+  const report = error || tab === "summary"
     ? null
     : tab === "accomplishment"
       ? await getAccomplishmentReports(user.clinicId, range, thresholds)
@@ -63,7 +65,10 @@ export default async function MonthlyReportsPage({
     tab === "accomplishment"
       ? `${range.period === "all-time" ? "All Time" : range.period[0].toUpperCase() + range.period.slice(1)} Accomplishment Report`
       : "Client Satisfaction Measurement Report";
-  const sections = report?.[tab] ?? [];
+  const sections = tab === "summary" ? [] : report?.[tab] ?? [];
+  const serviceSummary = !error && tab === "summary"
+    ? await getMonthlyServiceSummary(user.clinicId, month)
+    : null;
   const query = new URLSearchParams({
     month,
     period:
@@ -96,12 +101,12 @@ export default async function MonthlyReportsPage({
               <h1 className="text-2xl font-bold text-slate-900">
                 {tab === "accomplishment"
                   ? "Accomplishment Report"
-                  : "Monthly reports"}
+                  : tab === "summary" ? "Monthly Summary" : "Monthly reports"}
               </h1>
               <p className="mt-1 text-sm text-slate-500">
                 {tab === "accomplishment"
                   ? "Clinic activity for the selected period."
-                  : "Clinic activity and client feedback, grouped by month."}
+                  : tab === "summary" ? "Services catered in completed visits, grouped by month." : "Clinic activity and client feedback, grouped by month."}
               </p>
             </div>
             {tab === "accomplishment" ? (
@@ -167,6 +172,11 @@ export default async function MonthlyReportsPage({
                   label: "Client satisfaction",
                   icon: MessageSquareText,
                 },
+                {
+                  id: "summary",
+                  label: "Monthly Summary",
+                  icon: Table2,
+                },
               ].map(({ id, label, icon: Icon }) => (
                 <Link
                   key={id}
@@ -188,6 +198,11 @@ export default async function MonthlyReportsPage({
           >
             {error}
           </p>
+        ) : serviceSummary ? (
+          <>
+            <h2 className="text-xl font-bold text-slate-900">{serviceSummary.label}</h2>
+            <MonthlyServiceSummaryView key={month} summary={serviceSummary} />
+          </>
         ) : report ? (
           <>
             <div className="flex flex-wrap items-start justify-between gap-3">

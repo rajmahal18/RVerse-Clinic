@@ -1,0 +1,4 @@
+{
+  "database": {"name": "replace_with_reviewed_database", "port": 5432, "user": "replace_with_backup_role"},
+  "retention_seconds": 86400
+}

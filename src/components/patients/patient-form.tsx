@@ -1,7 +1,7 @@
 
 import { FormFeedback } from "@/components/ui/form-feedback";
 import { MaintenanceField, VaccineHistoryFields } from "./medical-history-fields";
-import type { VaccineHistoryEntry } from "@/lib/patient-medical-info";
+import { previousMedicalDetailSections, type PreviousMedicalDetails, type VaccineHistoryEntry } from "@/lib/patient-medical-info";
 import { PatientGender } from "@prisma/client";
 import { Button } from "@/components/ui/button";
 import { MeasurementFields } from "@/components/patients/measurement-fields";
@@ -30,6 +30,7 @@ type PatientFormValues = {
   allergy?: string;
   maintenance?: string;
   additionalMedicalInformation?: string;
+  previousMedicalDetails?: PreviousMedicalDetails;
 };
 
 function SectionLabel({
@@ -63,7 +64,7 @@ export function PatientForm({
   agencyOptions?: readonly string[];
 }) {
   return (
-    <form action={action} className="grid gap-4 rounded-2xl border bg-white p-4 shadow-soft md:grid-cols-2 md:p-5">
+    <form action={action} className="grid min-w-0 grid-cols-1 gap-4 rounded-2xl border bg-white p-4 shadow-soft [&>label]:min-w-0 [&>label>*]:min-w-0 md:grid-cols-2 md:p-5">
       <FormFeedback />
       <CsrfField />
       {values?.patientId ? (
@@ -161,6 +162,29 @@ export function PatientForm({
 
       <MaintenanceField initialValue={values?.maintenance} />
       <VaccineHistoryFields initialEntries={values?.vaccineHistoryEntries} legacyHistory={values?.vaccineHistory} />
+      {previousMedicalDetailSections.map(({ title, fields }) => (
+        <fieldset key={title} className="min-w-0 border-t pt-3 md:col-span-2">
+          <legend className="pr-2 text-xs font-black uppercase tracking-wide text-primary">
+            {title} <span className="font-semibold normal-case text-slate-500">(optional)</span>
+          </legend>
+          <div className="grid gap-4 md:grid-cols-2">
+            {fields.map(({ name, label, kind }) => (
+              <label key={name} className="grid min-w-0 gap-1.5 text-sm font-semibold text-slate-700">
+                {label}
+                {kind === "yesNo" ? (
+                  <select name={name} defaultValue={values?.previousMedicalDetails?.[name] ?? ""} className="h-10 w-full min-w-0 rounded-xl border bg-white px-3 font-normal">
+                    <option value="">Unknown</option>
+                    <option value="Yes">Yes</option>
+                    <option value="No">No</option>
+                  </select>
+                ) : (
+                  <input name={name} type={kind} maxLength={500} defaultValue={values?.previousMedicalDetails?.[name]} className="h-10 w-full min-w-0 rounded-xl border px-3 font-normal" />
+                )}
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      ))}
       <div className="flex justify-end border-t pt-4 md:col-span-2">
         <Button type="submit">{submitLabel}</Button>
       </div>

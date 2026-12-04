@@ -1,4 +1,4 @@
-import { vaccineHistoryEntries } from "@/lib/patient-medical-info";
+import { readPreviousMedicalDetails, vaccineHistoryEntries } from "@/lib/patient-medical-info";
 import { printChiefComplaint } from "@/lib/visit-fields";
 import { Prisma, RequestType } from "@prisma/client";
 import {
@@ -61,6 +61,7 @@ const requestTypeLabels: Record<RequestType, string> = {
   MEDICAL_ALLOWANCE: "Medical Allowance",
   REFERRAL: "Referral",
   FIRST_AID_KIT: "Provision of First Aid Kit",
+  BLOOD_WITHDRAWAL_AUTHORIZATION: "Authorization to withdraw blood",
 };
 
 export const clinicFormDefaults = {
@@ -231,6 +232,7 @@ export async function getClinicFormData(
       weight: patient.weightKg ? `${patient.weightKg.toFixed(1)} kg` : "",
       allergy: clean(patient.allergy),
       medicalHistory: clean(patient.medicalHistory),
+      previousMedicalDetails: readPreviousMedicalDetails(patient.previousMedicalDetails),
       maintenance: clean(patient.maintenance),
       vaccineHistory: clean(patient.vaccineHistory),
       primaryContact: clean(patient.primaryContact),
