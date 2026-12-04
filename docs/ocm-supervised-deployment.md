@@ -49,6 +49,35 @@ write permissions. A missing, unsafe or unusable configured CA blocks the
 probe. The probe uses the canonical hostname for SNI and certificate
 verification while connecting to loopback.
 
+### Builder DNS on a systemd-resolved host
+
+The builder denies localhost IP traffic. On production, GitHub resolution
+failed because `/etc/resolv.conf` pointed to the systemd-resolved stub at
+`127.0.0.53`. The following production drop-in uses resolved's upstream
+resolver list inside builder units only. Production used `8.8.8.8`.
+Verify that the approved upstream resolver is reachable from the builder.
+Leave the existing drop-in in place if it already contains this setting.
+[systemd-resolved resolver files](https://www.freedesktop.org/software/systemd/man/latest/systemd-resolved.service.html#/etc/resolv.conf)
+
+```bash
+readlink -f /etc/resolv.conf
+grep '^nameserver ' /run/systemd/resolve/resolv.conf
+sudo install -d -o root -g root -m 0755 /etc/systemd/system/ocm-clinic-build-.service.d
+sudo install -o root -g root -m 0644 /dev/stdin \
+  /etc/systemd/system/ocm-clinic-build-.service.d/10-dns.conf <<'EOF'
+[Service]
+BindReadOnlyPaths=/run/systemd/resolve/resolv.conf:/run/systemd/resolve/stub-resolv.conf
+EOF
+sudo systemctl daemon-reload
+sudo systemd-run --unit="ocm-clinic-build-dns-$(date +%s)" --wait --pipe --collect \
+  --uid=ocm-clinic-build --property=IPAddressDeny=localhost \
+  /usr/bin/getent ahostsv4 github.com
+```
+
+Use this correction after creating the build user and before the first
+automatic fetch. Preserve `IPAddressDeny=localhost` and the host's existing
+DNS configuration.
+
 ### Nginx response headers
 
 Before installing the managed include, inspect the clinic proxy location and
@@ -385,6 +414,116 @@ sudo systemctl enable --now ocm-clinic-automatic.timer
 systemctl list-timers --all ocm-clinic-automatic.timer
 sudo journalctl -u ocm-clinic-supervised@automatic.service -n 40 --no-pager
 ```
+
+### Roll out the registration and runtime-cache fix
+
+For the running `9fb99ea09185223b9cd714b2a22d10611ef6be1c` release, use a
+forward automatic release to replace the immutable artifact. Next.js
+15.5.29 honors `experimental.isrFlushToDisk: false` for both its incremental
+cache and image optimizer. Image optimization still runs, and cacheable
+static responses retain their normal HTTP cache headers. Next can regenerate
+responses and images after a process restart or cache miss, with no shared
+writable cache across releases. Leave the current sealed tree intact.
+The installed controller and its artifact verification require no update.
+
+Before the cutover, ask staff to finish their open registrations and use the
+[official clinic origin](https://ocmtheclinic.barmm.gov.ph). For an uncertain
+submission from an old form, check Patient Records before entering the
+patient again. Forms already open from the old release still use the old
+Server Action. Fixed releases keep the new form's request contract stable
+across deployments. When a response is lost, retrying the same open form
+checks the same registration and returns the existing record if it was saved.
+Opening a new form creates a new registration identity, so check the records
+first. A rollback to a pre-fix release leaves the fixed form open with an
+unconfirmed-save message if the endpoint is unavailable.
+
+After authorized merge to `main`, run these release commands from a checkout
+using an authorized release maintainer account. Set the exact reviewed fix
+SHA and a new, unused protected tag.
+
+```bash
+set -euo pipefail
+repo=rajmahal18/RVerse-Clinic
+sha=REPLACE_WITH_FULL_FIX_SHA
+tag=prod-REPLACE_WITH_APPROVED_TAG
+git fetch origin main
+test "$(git rev-parse origin/main)" = "$sha"
+run=$(gh run list --repo "$repo" --workflow ci.yml --event push --branch main \
+  --commit "$sha" --limit 1 --json databaseId --jq '.[0].databaseId')
+test -n "$run"
+gh run watch "$run" --repo "$repo" --exit-status
+test "$(gh run view "$run" --repo "$repo" --json jobs \
+  --jq '[.jobs[] | select(.name == "Validate" and .conclusion == "success")] | length')" = 1
+git tag -a "$tag" "$sha" -m "OCM Clinic registration and runtime cache fix"
+git push origin "refs/tags/$tag"
+gh release create "$tag" --repo "$repo" --verify-tag \
+  --title "$tag" --notes "Registration cutover recovery and read-only runtime cache fix."
+```
+
+On production, let the existing timer pick up the publication and check the
+new SHA, readiness, and build cache path. Use the image optimizer request as
+a read-only smoke test. The application log since this cutover should be
+free of `.next/cache` permission errors.
+
+```bash
+origin=ocmtheclinic.barmm.gov.ph
+sha=REPLACE_WITH_FULL_FIX_SHA
+sudo journalctl -u ocm-clinic-supervised@automatic.service -n 60 --no-pager
+sudo test ! -e /var/lib/ocm-clinic-deploy/pending-deploy.json
+test "$(sudo python3 -c 'import json; print(json.load(open("/var/lib/ocm-clinic-deploy/production.json"))["current"]["sha"])')" = "$sha"
+sudo curl -qfsS --noproxy '*' --cacert /etc/ocm-clinic/origin-ca.pem \
+  --resolve "$origin:443:127.0.0.1" -D - -o /dev/null "https://$origin/api/health/ready"
+curl -qfsS -D - -o /dev/null "https://$origin/api/health/ready"
+sudo curl -qfsS --noproxy '*' --cacert /etc/ocm-clinic/origin-ca.pem \
+  --resolve "$origin:443:127.0.0.1" -o /dev/null \
+  "https://$origin/_next/image?url=%2Ficons%2Focmlogo.png&w=64&q=75"
+sudo test ! -e "/srv/ocm-clinic/releases/$sha/.next/cache"
+```
+
+For a local reproduction, prepare a disposable loopback PostgreSQL database
+named `ocm_registration_test` and apply migrations to it. Set
+`OCM_REGRESSION_DATABASE_URL` to its URL and `CHROME_PATH` to the Chrome
+binary if needed. Use independently built, unstarted Next production
+directories for both arguments. The test creates synthetic database rows.
+
+```bash
+node scripts/check-registration-cutover.cjs legacy /path/to/previous-build /path/to/current-build
+node scripts/check-registration-cutover.cjs fixed /path/to/fixed-build-a /path/to/fixed-build-b
+```
+
+### Optional origin hardening for raw IP access
+
+Share and bookmark the official domain. Raw IP access uses a different
+cookie host and cannot reuse the official domain session. The origin
+certificate must validate for the URL hostname before an HTTPS redirect can
+be sent. The production app's CSRF same-origin fallback checks the request
+host and HTTPS scheme, while Next.js Server Actions also compare Origin with
+Host or X-Forwarded-Host. Keep the forwarded host set by Nginx consistent with
+the canonical host. Keep the runtime `APP_BASE_URL` on the official domain
+for generated URLs.
+
+If reviewing a separate Nginx change, replace the applicable catch-all
+listener only after inventorying the existing default virtual hosts, listen
+addresses, other sites and health checks with `sudo nginx -T`. Example for
+an IPv4 wildcard HTTPS listener using a dedicated default virtual host
+[Nginx TLS handshake rejection](https://nginx.org/en/docs/http/ngx_http_ssl_module.html#ssl_reject_handshake).
+
+```nginx
+server {
+    listen 443 ssl default_server;
+    server_name _;
+    ssl_reject_handshake on;
+}
+```
+
+Use the actual production listen addresses, including IPv6 if applicable.
+Keep the canonical clinic virtual host on those listeners. In an approved
+change window, back up the active site file, run
+`sudo nginx -t && sudo systemctl reload nginx.service`, and verify the
+canonical public and loopback HTTPS checks above and the official login.
+Use `openssl s_client -connect ORIGIN_IP:443 -noservername -brief </dev/null`
+to confirm that the raw IP handshake is rejected. If the canonical checks
+fail, restore the reviewed site backup and test and reload again.
 
 ### One end-to-end acceptance check
 

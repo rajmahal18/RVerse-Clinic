@@ -1,6 +1,6 @@
 import { AppShell } from "@/components/layout/app-shell";
 import { PageHeader } from "@/components/layout/page-header";
-import { createPatientAction } from "@/app/actions/workflow";
+import { randomUUID } from "node:crypto";
 import { PatientForm } from "@/components/patients/patient-form";
 import { ActionAlert } from "@/components/ui/action-alert";
 import { getCurrentUser } from "@/lib/auth";
@@ -21,7 +21,7 @@ export default async function NewPatientPage({
     <AppShell>
       <PageHeader title="Register Patient" />
       <ActionAlert error={resolvedSearchParams?.error} message={resolvedSearchParams?.message} />
-      <PatientForm action={createPatientAction} submitLabel="Create Patient" agencyOptions={offices.names} />
+      <PatientForm registrationId={randomUUID()} submitLabel="Create Patient" agencyOptions={offices.names} />
     </AppShell>
   );
 }

@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { MeasurementFields } from "@/components/patients/measurement-fields";
 import { CsrfField } from "@/components/security/csrf-field";
 import { AGENCIES } from "@/data/agencies";
+import { RegistrationForm } from "./registration-form";
 
 type PatientFormValues = {
   patientId?: string;
@@ -54,18 +55,21 @@ function SectionLabel({
 
 export function PatientForm({
   action,
+  registrationId,
   values,
   submitLabel,
   agencyOptions = AGENCIES,
 }: {
-  action: (formData: FormData) => void | Promise<void>;
   values?: PatientFormValues;
   submitLabel: string;
   agencyOptions?: readonly string[];
-}) {
-  return (
-    <form action={action} className="grid min-w-0 grid-cols-1 gap-4 rounded-2xl border bg-white p-4 shadow-soft [&>label]:min-w-0 [&>label>*]:min-w-0 md:grid-cols-2 md:p-5">
-      <FormFeedback />
+} & (
+  | { action: (formData: FormData) => void | Promise<void>; registrationId?: never }
+  | { registrationId: string; action?: never }
+)) {
+  const className = "grid min-w-0 grid-cols-1 gap-4 rounded-2xl border bg-white p-4 shadow-soft [&>label]:min-w-0 [&>label>*]:min-w-0 md:grid-cols-2 md:p-5";
+  const fields = (
+    <>
       <CsrfField />
       {values?.patientId ? (
         <input type="hidden" name="patientId" value={values.patientId} />
@@ -185,6 +189,16 @@ export function PatientForm({
           </div>
         </fieldset>
       ))}
+    </>
+  );
+
+  if (registrationId) {
+    return <RegistrationForm registrationId={registrationId} className={className} submitLabel={submitLabel}>{fields}</RegistrationForm>;
+  }
+  return (
+    <form action={action} className={className}>
+      <FormFeedback />
+      {fields}
       <div className="flex justify-end border-t pt-4 md:col-span-2">
         <Button type="submit">{submitLabel}</Button>
       </div>

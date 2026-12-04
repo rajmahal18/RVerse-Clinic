@@ -8,7 +8,7 @@ import { manageRecordAction } from "@/app/actions/record-management";
 import { cancelVisitService, requireActiveMedicineVisit, requireActiveServiceVisit, getLockedMedicineRequest } from "@/lib/visit-cancellation";
 import { requireAvailableServices, requireServiceForVisit } from "@/lib/service-settings";
 import { getAvailedServiceLabels } from "@/lib/clinic-services";
-import { parsePreviousMedicalDetails, parseVaccineHistory, readPreviousMedicalDetails } from "@/lib/patient-medical-info";
+import { parseMeasurements, parsePreviousMedicalDetails, parseVaccineHistory, readPreviousMedicalDetails } from "@/lib/patient-medical-info";
 import { parseVisitCustomerType } from "@/lib/visit-customer-type";
 
 import {
@@ -65,27 +65,6 @@ function unchangedFields(record: object, data: object) {
   const stored = record as Record<string, unknown>;
   const comparable = (value: unknown) => value instanceof Date ? value.getTime() : value ?? null;
   return Object.entries(data).every(([key, value]) => comparable(stored[key]) === comparable(value));
-}
-
-function parseMeasurements(formData: FormData) {
-  const heightRaw = optionalString(formData, "heightValue");
-  const weightRaw = optionalString(formData, "weightValue");
-  const heightUnit = String(formData.get("heightUnit") ?? "cm");
-  const weightUnit = String(formData.get("weightUnit") ?? "kg");
-
-  const heightValue = heightRaw ? Number(heightRaw) : null;
-  const weightValue = weightRaw ? Number(weightRaw) : null;
-  if (heightValue !== null && (!(heightValue > 0) || !Number.isFinite(heightValue))) {
-    throw new Error("Height must be greater than zero.");
-  }
-  if (weightValue !== null && (!(weightValue > 0) || !Number.isFinite(weightValue))) {
-    throw new Error("Weight must be greater than zero.");
-  }
-
-  return {
-    heightCm: heightValue === null ? null : heightUnit === "ft" ? heightValue * 30.48 : heightValue,
-    weightKg: weightValue === null ? null : weightUnit === "lbs" ? weightValue * 0.45359237 : weightValue,
-  };
 }
 
 function requiredPositiveInteger(formData: FormData, key: string, label: string) {
@@ -411,73 +390,6 @@ export async function submitDailySummaryAction(formData: FormData) {
   });
   revalidatePath("/reports/daily-summary");
   redirect(`/reports/daily-summary?submission=${submissionId}`);
-}
-
-export async function createPatientAction(formData: FormData) {
-  const patient = await runAction(
-    formData,
-    "/patients/new",
-    "Patient Records",
-    "Create patient",
-    async () => {
-      await requireRole([
-        UserRole.ADMIN,
-        UserRole.DOCTOR,
-        UserRole.NURSE,
-        UserRole.DOCTOR_NURSE,
-        UserRole.RECORDS,
-      ]);
-      const clinic = await ensureClinic();
-      const measurements = parseMeasurements(formData);
-      const patientNumber = `P-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
-      const createdPatient = await prisma.patient.create({
-        data: {
-          patientNumber,
-          clinicId: clinic.id,
-          lastName: requiredString(formData, "lastName"),
-          firstName: requiredString(formData, "firstName"),
-          middleName: optionalString(formData, "middleName"),
-          birthDate: parseDate(requiredString(formData, "birthDate")),
-          gender: requiredString(
-            formData,
-            "gender",
-          ) as Prisma.PatientCreateInput["gender"],
-          address: optionalString(formData, "address"),
-          contactNo: optionalString(formData, "contactNo"),
-          agency: optionalString(formData, "agency"),
-          designation: optionalString(formData, "designation"),
-          civilStatus: optionalString(formData, "civilStatus"),
-          ...measurements,
-          primaryContact: optionalString(formData, "primaryContact"),
-          primaryContactNo: optionalString(formData, "primaryContactNo"),
-          medicalHistory: optionalString(formData, "medicalHistory"),
-          previousMedicalDetails: parsePreviousMedicalDetails(formData),
-          vaccineHistory: optionalString(formData, "vaccineHistory"),
-          ...(formData.has("vaccineHistoryEntries") ? { vaccineHistoryEntries: parseVaccineHistory(formData.get("vaccineHistoryEntries")) } : {}),
-          allergy: optionalString(formData, "allergy"),
-          maintenance: optionalString(formData, "maintenance"),
-          additionalMedicalInformation: optionalString(
-            formData,
-            "additionalMedicalInformation",
-          ),
-        },
-      });
-
-      await writeActivityLog({
-        clinicId: clinic.id,
-        module: "Patient Records",
-        action: "Create patient",
-        entityType: "Patient",
-        entityId: createdPatient.id,
-        description: `Created patient record for ${createdPatient.lastName}, ${createdPatient.firstName}.`,
-      });
-
-      return createdPatient;
-    },
-  );
-
-  revalidatePath("/patients");
-  redirect(`/patients/${patient.id}`);
 }
 
 export async function updatePatientAction(formData: FormData) {

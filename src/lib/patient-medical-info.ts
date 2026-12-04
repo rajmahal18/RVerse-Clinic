@@ -1,3 +1,24 @@
+export function parseMeasurements(formData: FormData) {
+  const heightRaw = String(formData.get("heightValue") ?? "").trim();
+  const weightRaw = String(formData.get("weightValue") ?? "").trim();
+  const heightUnit = String(formData.get("heightUnit") ?? "cm");
+  const weightUnit = String(formData.get("weightUnit") ?? "kg");
+
+  const heightValue = heightRaw ? Number(heightRaw) : null;
+  const weightValue = weightRaw ? Number(weightRaw) : null;
+  if (heightValue !== null && (!(heightValue > 0) || !Number.isFinite(heightValue))) {
+    throw new Error("Height must be greater than zero.");
+  }
+  if (weightValue !== null && (!(weightValue > 0) || !Number.isFinite(weightValue))) {
+    throw new Error("Weight must be greater than zero.");
+  }
+
+  return {
+    heightCm: heightValue === null ? null : heightUnit === "ft" ? heightValue * 30.48 : heightValue,
+    weightKg: weightValue === null ? null : weightUnit === "lbs" ? weightValue * 0.45359237 : weightValue,
+  };
+}
+
 export type VaccineHistoryEntry = {
   vaccine: string;
   dose: string;
