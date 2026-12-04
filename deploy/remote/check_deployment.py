@@ -3,12 +3,14 @@ import io
 import json
 import os
 import signal
+import stat
 import subprocess
 import sys
 import tarfile
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.error import HTTPError
 
@@ -16,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ocm_clinic_authorize import Blocked, REPO, github, tree_digest, verify_forward, verify_github, write_json
 from ocm_clinic_automatic import UNBUILT, extract_build, run_automatic
 from ocm_clinic_deployment import Deployment, Interrupted
-from ocm_clinic_host import Host, local_database, nginx_include
+from ocm_clinic_host import HOSTNAME, Host, local_database, nginx_include
 
 TEST_TEMP = os.environ.get("OCM_TEST_TMP")
 
@@ -291,6 +293,77 @@ class TransactionTests(unittest.TestCase):
                 write_json(f.path / "production", {"incomplete": True})
         self.assertEqual(f.production(), INITIAL)
         self.assertEqual(list(f.path.glob(".production.*")), [])
+
+
+class HTTPSProbeTests(unittest.TestCase):
+    url = f"https://{HOSTNAME}/api/health/ready"
+    ca = Path(Path.cwd().anchor) / "etc" / "ocm-clinic" / "origin-ca.pem"
+    headers = f"HTTP/2 200\r\nX-OCM-Release: {OLD['sha']}\r\n\r\n".encode()
+
+    def host(self, **config):
+        config = {"database": {"name": "clinic", "user": "backup", "port": 5432},
+                  "retention_seconds": 86400, **config}
+        with patch("ocm_clinic_host.read_json", return_value=config), patch("ocm_clinic_host.trusted"):
+            return Host()
+
+    def test_probe_options_and_release_header(self):
+        for tls, configured in ((True, False), (True, True), (False, True)):
+            with self.subTest(tls=tls, configured=configured):
+                host = self.host(**({"origin_ca": str(self.ca)} if configured else {}))
+                url = self.url if tls else "http://127.0.0.1:3002/api/health/ready"
+                options = ["--resolve", f"{HOSTNAME}:443:127.0.0.1"] if tls else []
+                if tls and configured:
+                    options += ["--cacert", str(self.ca)]
+                with patch("ocm_clinic_host.trusted", return_value=self.ca) as trust, patch(
+                        "ocm_clinic_host.Path.is_file", return_value=True), patch(
+                        "ocm_clinic_host.command", return_value=self.headers) as run:
+                    self.assertEqual(host.http(url, tls=tls), [OLD["sha"]])
+                if tls and configured:
+                    trust.assert_called_once_with(self.ca)
+                else:
+                    trust.assert_not_called()
+                run.assert_called_once_with(
+                    ["/usr/bin/curl", "-q", "--noproxy", "*", "--fail", "--silent",
+                     "--max-time", "4", "--dump-header", "-", "--output", "/dev/null",
+                     *options, url], "Readiness probe", timeout=5)
+
+    def test_invalid_ca_paths_are_rejected(self):
+        for value in (None, "", 42, "origin-ca.pem", str(self.ca.parent / ".." / self.ca.name), "\0"):
+            with self.subTest(value=value), self.assertRaisesRegex(Blocked, "Invalid origin CA path"):
+                self.host(origin_ca=value)
+
+    def test_untrusted_or_missing_ca_blocks_before_curl(self):
+        host = self.host(origin_ca=str(self.ca))
+        for owner, mode, missing in (
+                (1000, stat.S_IFREG | 0o644, False),
+                (0, stat.S_IFREG | 0o664, False),
+                (0, stat.S_IFREG | 0o646, False),
+                (0, stat.S_IFLNK | 0o644, False),
+                (0, stat.S_IFDIR | 0o755, False),
+                (0, 0, True)):
+            def path_info(path, *, follow_symlinks=False):
+                if path == self.ca:
+                    if missing:
+                        raise FileNotFoundError()
+                    return SimpleNamespace(st_uid=owner, st_mode=mode)
+                return SimpleNamespace(st_uid=0, st_mode=stat.S_IFDIR | 0o755)
+
+            with self.subTest(owner=owner, mode=mode, missing=missing), patch(
+                    "ocm_clinic_host.Path.lstat", path_info), patch(
+                    "ocm_clinic_host.Path.stat", path_info), patch("ocm_clinic_host.command") as run:
+                with self.assertRaises(Blocked):
+                    host.http(self.url, tls=True)
+                run.assert_not_called()
+
+    def test_curl_verification_failure_has_no_fallback(self):
+        host = self.host(origin_ca=str(self.ca))
+        for code in (60, 77):
+            with self.subTest(code=code), patch("ocm_clinic_host.trusted", return_value=self.ca), patch(
+                    "ocm_clinic_host.Path.is_file", return_value=True), patch(
+                    "ocm_clinic_host.subprocess.run", return_value=SimpleNamespace(returncode=code)) as run:
+                with self.assertRaisesRegex(Blocked, "Readiness probe failed"):
+                    host.http(self.url, tls=True)
+                self.assertEqual(run.call_count, 1)
 
 
 class TrustTests(unittest.TestCase):

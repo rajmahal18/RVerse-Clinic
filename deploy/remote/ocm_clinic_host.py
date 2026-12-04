@@ -85,10 +85,14 @@ class Host:
     def __init__(self, *, automatic=False):
         self.automatic = automatic
         self.config = read_json(trusted(ETC / "deployment.json", private=True))
-        require(set(self.config) - {"legacy_node"} == {"database", "retention_seconds"}
+        require(set(self.config) - {"legacy_node", "origin_ca"} == {"database", "retention_seconds"}
                 and type(self.config["retention_seconds"]) is int
                 and 3600 <= self.config["retention_seconds"] <= 604800,
                 "Invalid deployment configuration")
+        if "origin_ca" in self.config:
+            ca = self.config["origin_ca"]
+            require(isinstance(ca, str) and "\0" not in ca and Path(ca).is_absolute()
+                    and ".." not in Path(ca).parts, "Invalid origin CA path")
         if "legacy_node" in self.config:
             require(isinstance(self.config["legacy_node"], str)
                     and Path(self.config["legacy_node"]).is_absolute(),
@@ -390,6 +394,13 @@ class Host:
 
     def http(self, url, *, tls=False):
         opts = ["--resolve", f"{HOSTNAME}:443:127.0.0.1"] if tls else []
+        if tls and "origin_ca" in self.config:
+            try:
+                ca = trusted(Path(self.config["origin_ca"]))
+                require(ca.is_file(), "Origin CA must be a regular file")
+            except OSError:
+                raise Blocked("Origin CA file could not be accessed") from None
+            opts.extend(["--cacert", str(ca)])
         headers = command(["/usr/bin/curl", "-q", "--noproxy", "*", "--fail", "--silent",
                            "--max-time", "4", "--dump-header", "-", "--output", "/dev/null",
                            *opts, url], "Readiness probe", timeout=5).decode("latin-1")

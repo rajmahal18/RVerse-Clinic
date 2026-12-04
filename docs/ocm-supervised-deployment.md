@@ -25,7 +25,8 @@ approved installation window. Rehearse in isolated staging first using its
 separate baseline, hostname and paths. Prepare root-private copies of the
 live runtime settings and the cutover backup role's passfile. The runtime
 JSON must contain the existing string values for `DATABASE_URL`,
-`DIRECT_URL`, `AUTH_SECRET`, `APP_BASE_URL` (the production HTTPS origin),
+`DIRECT_URL`, `AUTH_SECRET`, `APP_BASE_URL` (exactly
+`https://ocmtheclinic.barmm.gov.ph` in production, with no trailing slash),
 `AUTH_COOKIE_SECURE` (`"true"`) and `TRUST_PROXY_HEADERS`. Both URLs use
 the same loopback database and port. The dedicated backup passfile uses
 `127.0.0.1:port:database:role:password`. Prepare the verified Node 24.21.0
@@ -33,6 +34,44 @@ distribution and PM2 dependency tree if the managed paths are missing. The
 script prompts for host-specific paths and role names. Use a repo-scoped,
 fine-grained token with **Contents: read** and **Actions: read** if API quota
 or authentication requires it. Keep the token in its root-private file.
+
+For a Cloudflare RSA Origin CA origin, install the official
+**Cloudflare Origin RSA PEM** at `/etc/ocm-clinic/origin-ca.pem` as
+`root:root` mode 0644. Create `/etc/ocm-clinic` as `root:root` mode 0700
+first. Supply that absolute path when setup prompts for the origin CA.
+Use the CA certificate published by Cloudflare. [Cloudflare Origin CA root certificates](https://developers.cloudflare.com/ssl/origin-configuration/origin-ca/#cloudflare-origin-ca-root-certificate)
+
+Leave the prompt blank when the origin certificate chains to Ubuntu's system
+trust store. The optional `origin_ca` key in `deployment.json` applies only
+to the loopback HTTPS readiness probe. The CA must be a regular file, with
+root-owned, non-symlink path components that are free of group and other
+write permissions. A missing, unsafe or unusable configured CA blocks the
+probe. The probe uses the canonical hostname for SNI and certificate
+verification while connecting to loopback.
+
+### Nginx response headers
+
+Before installing the managed include, inspect the clinic proxy location and
+its parent scopes with `sudo nginx -T`. Under default Nginx inheritance,
+the include's `add_header X-OCM-Release` stops that location from inheriting
+parent `add_header` directives. If the location relied on inherited headers,
+include the same headers in the clinic location beside the managed include,
+preserving their values and `always` flags. Reuse an existing headers snippet
+if available. On Nginx 1.29.3 or later, a location-level
+`add_header_inherit merge;` also works when merging yields the intended
+headers exactly once. Preserve headers already defined in the location.
+Keep the generated `upstream.conf` unchanged because the controller checks
+its exact content. [Nginx headers module](https://nginx.org/en/docs/http/ngx_http_headers_module.html#add_header)
+
+Apply any needed correction to the active site file in the installation
+window before reloading. Run `sudo nginx -t` before each reload and verify
+the expected security and cache headers on direct origin responses for
+readiness and representative clinic routes. Check error responses for
+headers configured with `always`. Verify that readiness returns exactly one
+`X-OCM-Release` with the expected SHA. Check public HTTPS separately, since
+Cloudflare can change the response headers.
+
+### Fresh installation commands
 
 ```bash
 bash <<'SETUP'
@@ -64,6 +103,11 @@ read -r -p 'Expected PostgreSQL port [5432]: ' db_port </dev/tty
 db_port=${db_port:-5432}
 read -r -p 'Dedicated PostgreSQL backup role: ' backup_user </dev/tty
 read -r -p 'Optional root-private GitHub token path: ' token </dev/tty
+read -r -p 'Optional absolute origin CA PEM path: ' origin_ca </dev/tty
+ca_opts=()
+if [[ -n "$origin_ca" ]]; then
+  ca_opts=(--cacert "$origin_ca")
+fi
 
 sudo test -f /var/lib/ocm-clinic-ops/operations.lock
 sudo test ! -e "$ops/production.json"
@@ -94,6 +138,9 @@ if ! sudo test -f /opt/ocm-clinic/pm2/node_modules/pm2/bin/pm2; then
   sudo install -d -m 0755 /opt/ocm-clinic/pm2
   sudo cp -a --no-preserve=ownership "$pm2_dist/." /opt/ocm-clinic/pm2/
 fi
+# Keep the approved binaries and remove group and other write access.
+sudo chown -hR root:root /opt/ocm-clinic/{node,pm2}
+sudo find /opt/ocm-clinic/{node,pm2} \( -type f -o -type d \) -exec chmod go-w -- {} +
 test "$(sudo /opt/ocm-clinic/node/bin/node --version)" = v24.21.0
 sudo test -x /opt/ocm-clinic/node/bin/npm
 sudo test ! -L /home/clinicadmin/.pm2
@@ -102,6 +149,9 @@ sudo -u clinicadmin chmod 0700 /home/clinicadmin/.pm2
 getent passwd ocm-clinic-build >/dev/null ||
   sudo useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin ocm-clinic-build
 sudo install -d -o root -g root -m 0755 "$libexec" "$release_root" /etc/nginx/ocm-clinic
+sudo chown root:root /srv/ocm-clinic
+sudo chmod 0711 /srv/ocm-clinic
+sudo -u clinicadmin test -x "$release_root"
 sudo install -d -o root -g root -m 0700 /etc/ocm-clinic /etc/ocm-clinic/approvals \
   "$ops" "$ops/cutover-backups" "$ops/automatic-attempts"
 sudo install -d -o root -g root -m 0711 "$build_root"
@@ -143,13 +193,16 @@ fi
 if [[ "$cutover_pass" != /etc/ocm-clinic/cutover.pgpass ]]; then
   sudo install -m 0600 "$cutover_pass" /etc/ocm-clinic/cutover.pgpass
 fi
-sudo python3 - "$database" "$db_port" "$backup_user" "$legacy_node" <<'PY'
+sudo python3 - "$database" "$db_port" "$backup_user" "$legacy_node" "$origin_ca" <<'PY'
 import json, os, sys
 os.umask(0o077)
-database, port, role, node = sys.argv[1:]
+database, port, role, node, origin_ca = sys.argv[1:]
+config = {'database': {'name': database, 'port': int(port), 'user': role},
+          'retention_seconds': 86400, 'legacy_node': node}
+if origin_ca:
+    config['origin_ca'] = origin_ca
 with open('/etc/ocm-clinic/deployment.json', 'x') as file:
-    json.dump({'database': {'name': database, 'port': int(port), 'user': role},
-               'retention_seconds': 86400, 'legacy_node': node}, file)
+    json.dump(config, file)
 PY
 
 sudo test ! -e "$release_root/$base"
@@ -212,7 +265,7 @@ if ! {
   exit 1
 fi
 printf 'Legacy configuration archive: %s\n' "$archive"
-curl --fail --silent --show-error --noproxy '*' --resolve "$origin:443:127.0.0.1" \
+sudo curl -q --fail --silent --show-error --noproxy '*' "${ca_opts[@]}" --resolve "$origin:443:127.0.0.1" \
   --dump-header - --output /dev/null "https://$origin/api/health/ready"
 # Confirm the baseline SHA and effective security/cache headers before activation.
 read -r -p 'Type ARM to enable automatic deployments: ' activation </dev/tty
@@ -228,6 +281,111 @@ files are preserved for reversal. Check for local legacy unit overrides and
 sudo/Polkit grants before activation. The backup timer keeps its existing
 schedule and configuration.
 
+### Synchronize the already-adopted production controller
+
+Use this procedure for the adopted baseline
+`2660443732441a373b66dea827747f38335ea3d5` at port 3004. Use a reviewed
+checkout containing this fix. The repository commit used as the source for
+the controller is independent of the running application SHA. Coordinate a
+maintenance window with other operators and resolve any pending transaction
+before copying files. Keep the automatic timer disabled and inactive through
+verification. This update replaces only the host adapter and adds the CA
+setting while preserving the other installed controller files and deployment
+state. Run `git diff --exit-code HEAD -- deploy/remote` on the reviewed
+checkout after the fix has been committed and transferred.
+
+```bash
+sudo bash -s -- "$PWD/deploy/remote/ocm_clinic_host.py" <<'SYNC'
+set -euo pipefail
+umask 077
+timer=ocm-clinic-automatic.timer
+libexec=/usr/local/libexec/ocm-clinic
+config=/etc/ocm-clinic/deployment.json
+host="$libexec/ocm_clinic_host.py"
+pending=/var/lib/ocm-clinic-deploy/pending-deploy.json
+test "$(systemctl is-enabled "$timer")" = disabled
+test "$(systemctl show "$timer" -p ActiveState --value)" = inactive
+exec 9</var/lib/ocm-clinic-ops/operations.lock
+flock -n -x 9
+test ! -e "$pending" && test ! -L "$pending" || exit 1
+archive=$(mktemp -d /root/ocm-controller.XXXXXXXX)
+cp -a -- "$host" "$config" "$archive/"
+printf 'Controller and configuration backup %s\n' "$archive"
+new_host=$(mktemp "$libexec/.ocm_clinic_host.XXXXXXXX")
+new_config=$(mktemp /etc/ocm-clinic/.deployment.XXXXXXXX)
+trap 'rm -f -- "$new_host" "$new_config"' EXIT
+install -o root -g root -m 0644 -- "$1" "$new_host"
+cd "$libexec"
+/usr/bin/python3 -B -E -s - "$config" "$new_config" <<'PY'
+import json
+import sys
+from pathlib import Path
+from ocm_clinic_authorize import trusted
+
+source, target = map(Path, sys.argv[1:])
+ca = trusted(Path("/etc/ocm-clinic/origin-ca.pem"))
+if not ca.is_file():
+    raise SystemExit("Expected a regular origin CA PEM file")
+values = json.loads(trusted(source, private=True).read_text())
+values["origin_ca"] = str(ca)
+target.write_text(json.dumps(values, indent=2) + "\n")
+PY
+mv -Tf -- "$new_host" "$host"
+mv -Tf -- "$new_config" "$config"
+cmp -- "$1" "$host"
+/usr/bin/python3 -B -E -s - <<'PY'
+from ocm_clinic_authorize import require
+from ocm_clinic_host import Host
+
+host = Host(automatic=True)
+current = host.production()["current"]
+require((current["sha"], current["port"]) ==
+        ("2660443732441a373b66dea827747f38335ea3d5", 3004),
+        "Unexpected production release or port")
+host.runtime()
+host.verify_live(current)
+print("Verified the installed controller against the adopted production release")
+PY
+SYNC
+```
+
+If synchronization or validation fails, leave the timer disabled. With other
+operators clear, restore both originals under the shared lock, using the
+backup path printed above. Diagnose the failure before retrying.
+
+```bash
+sudo flock -n -x /var/lib/ocm-clinic-ops/operations.lock bash -s -- /root/ocm-controller.REPLACE_ME <<'RESTORE'
+set -euo pipefail
+cp -a -- "$1/ocm_clinic_host.py" /usr/local/libexec/ocm-clinic/ocm_clinic_host.py
+cp -a -- "$1/deployment.json" /etc/ocm-clinic/deployment.json
+RESTORE
+```
+
+After successful synchronization, review the Nginx headers as described above.
+If the active site needs the correction, back up its resolved site file,
+edit that file, and run `sudo nginx -t && sudo systemctl reload nginx.service`.
+Check the direct origin and public endpoints before enabling the timer.
+
+```bash
+origin=ocmtheclinic.barmm.gov.ph
+sudo curl -q --fail --silent --show-error --noproxy '*' \
+  --cacert /etc/ocm-clinic/origin-ca.pem --resolve "$origin:443:127.0.0.1" \
+  --dump-header - --output /dev/null "https://$origin/api/health/ready"
+curl -q --fail --silent --show-error --noproxy '*' \
+  --dump-header - --output /dev/null "https://$origin/api/health/ready"
+sudo systemd-analyze verify ocm-clinic-automatic.timer ocm-clinic-supervised@automatic.service
+```
+
+Confirm the newest eligible GitHub Release is the SHA you intend the
+controller to consider. The first tick can run immediately on an already
+booted host. When authorized to activate, run the following.
+
+```bash
+sudo systemctl enable --now ocm-clinic-automatic.timer
+systemctl list-timers --all ocm-clinic-automatic.timer
+sudo journalctl -u ocm-clinic-supervised@automatic.service -n 40 --no-pager
+```
+
 ### One end-to-end acceptance check
 
 Use a staging baseline with the same Prisma schema and migrations as the
@@ -235,7 +393,9 @@ candidate. Publish one new schema-compatible staging Release after CI passes. On
 first successful tick, check the approved full SHA in the HTTPS header and
 production JSON, confirm no pending journal, and verify that a backup bundle
 exists for that SHA. The following tick should report `Already deployed`.
-Use staging's hostname in the curl command when rehearsing.
+Use staging's hostname in the curl command when rehearsing. If the host uses
+`origin_ca`, run the direct origin curl with `sudo` and pass the configured
+PEM path via `--cacert`.
 
 ```sh
 sudo journalctl -u ocm-clinic-supervised@automatic.service -n 40 --no-pager
